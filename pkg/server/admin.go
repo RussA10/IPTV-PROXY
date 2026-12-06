@@ -334,108 +334,122 @@ func (c *Config) adminTestProviders(ctx *gin.Context) {
 		providersToTest = c.GetEnabledProvidersOrFallback()
 	}
 
-	summaries := make([]providerSummaryResult, len(providersToTest))
-	var wg sync.WaitGroup
-
-	for i, prov := range providersToTest {
-		wg.Add(1)
-		go func(idx int, p config.ProviderItem) {
-			defer wg.Done()
-
-			var urlsToTest []string
-			seen := make(map[string]bool)
-			primaryClean := config.CleanURL(p.XtreamBaseURL)
-			if primaryClean != "" {
-				urlsToTest = append(urlsToTest, primaryClean)
-				seen[primaryClean] = true
-			}
-			for _, b := range p.BackupURLs {
-				cb := config.CleanURL(b)
-				if cb != "" && !seen[cb] {
-					urlsToTest = append(urlsToTest, cb)
-					seen[cb] = true
-				}
-			}
-
-			results := make([]urlTestResult, len(urlsToTest))
-			var urlWg sync.WaitGroup
-			for uIdx, targetURL := range urlsToTest {
-				urlWg.Add(1)
-				go func(resIdx int, tURL string, delayMs int) {
-					defer urlWg.Done()
-					if delayMs > 0 {
-						time.Sleep(time.Duration(delayMs) * time.Millisecond)
-					}
-					start := time.Now()
-					ref := p.Referer
-					ua := p.UserAgent
-					if ua == "" {
-						ua = c.GetUpstreamUserAgent()
-					}
-
-					client, err := xtreamapi.New(p.XtreamUser, p.XtreamPassword, tURL, ua, ref)
-					latency := time.Since(start).Milliseconds()
-
-					if err != nil {
-						results[resIdx] = urlTestResult{
-							URL:       tURL,
-							Online:    false,
-							LatencyMs: latency,
-							Message:   fmt.Sprintf("Failed: %v", err),
-						}
-						return
-					}
-
-					liveCats, err := client.GetLiveCategories()
-					if err != nil {
-						results[resIdx] = urlTestResult{
-							URL:       tURL,
-							Online:    false,
-							LatencyMs: latency,
-							Message:   fmt.Sprintf("Auth ok, category fetch error: %v", err),
-						}
-						return
-					}
-
-					expDateStr := ""
-					if client.UserInfo.ExpDate != nil && !client.UserInfo.ExpDate.IsZero() {
-						expDateStr = client.UserInfo.ExpDate.Time.Format("2006-01-02")
-					}
-					maxConnStr := fmt.Sprintf("%d", client.UserInfo.MaxConnections)
-
-					results[resIdx] = urlTestResult{
-						URL:             tURL,
-						Online:          true,
-						LatencyMs:       latency,
-						CategoriesCount: len(liveCats),
-						Message:         fmt.Sprintf("Online! %d live categories", len(liveCats)),
-						Status:          client.UserInfo.Status,
-						ExpDate:         expDateStr,
-						MaxConnections:  maxConnStr,
-						ServerURL:       client.ServerInfo.URL,
-					}
-				}(uIdx, targetURL, uIdx*200)
-			}
-			urlWg.Wait()
-
-			provOnline := false
-			for _, r := range results {
-				if r.Online {
-					provOnline = true
-					break
-				}
-			}
-
-			summaries[idx] = providerSummaryResult{
-				ID:      p.ID,
-				Name:    p.Name,
-				Online:  provOnline,
-				Results: results,
-			}
-		}(i, prov)
+	type urlTestTask struct {
+		providerIndex int
+		resultIndex   int
+		provider      config.ProviderItem
+		targetURL     string
 	}
 
-	wg.Wait()
+	summaries := make([]providerSummaryResult, len(providersToTest))
+	tasks := make([]urlTestTask, 0)
+	for providerIndex, provider := range providersToTest {
+		var urlsToTest []string
+		seen := make(map[string]bool)
+		primaryClean := config.CleanURL(provider.XtreamBaseURL)
+		if primaryClean != "" {
+			urlsToTest = append(urlsToTest, primaryClean)
+			seen[primaryClean] = true
+		}
+		for _, backupURL := range provider.BackupURLs {
+			cleanURL := config.CleanURL(backupURL)
+			if cleanURL != "" && !seen[cleanURL] {
+				urlsToTest = append(urlsToTest, cleanURL)
+				seen[cleanURL] = true
+			}
+		}
+
+		summaries[providerIndex] = providerSummaryResult{
+			ID:      provider.ID,
+			Name:    provider.Name,
+			Results: make([]urlTestResult, len(urlsToTest)),
+		}
+		for resultIndex, targetURL := range urlsToTest {
+			tasks = append(tasks, urlTestTask{
+				providerIndex: providerIndex,
+				resultIndex:   resultIndex,
+				provider:      provider,
+				targetURL:     targetURL,
+			})
+		}
+	}
+
+	const maxConcurrentTests = 5
+	const testStartInterval = 200 * time.Millisecond
+	var lastStartedAt time.Time
+	for batchStart := 0; batchStart < len(tasks); batchStart += maxConcurrentTests {
+		batchEnd := batchStart + maxConcurrentTests
+		if batchEnd > len(tasks) {
+			batchEnd = len(tasks)
+		}
+
+		var batchWG sync.WaitGroup
+		for taskIndex := batchStart; taskIndex < batchEnd; taskIndex++ {
+			if !lastStartedAt.IsZero() {
+				if wait := testStartInterval - time.Since(lastStartedAt); wait > 0 {
+					time.Sleep(wait)
+				}
+			}
+			lastStartedAt = time.Now()
+
+			task := tasks[taskIndex]
+			batchWG.Add(1)
+			go func(task urlTestTask) {
+				defer batchWG.Done()
+				provider := task.provider
+				start := time.Now()
+				userAgent := provider.UserAgent
+				if userAgent == "" {
+					userAgent = c.GetUpstreamUserAgent()
+				}
+
+				client, err := xtreamapi.New(provider.XtreamUser, provider.XtreamPassword, task.targetURL, userAgent, provider.Referer)
+				latency := time.Since(start).Milliseconds()
+				if err != nil {
+					summaries[task.providerIndex].Results[task.resultIndex] = urlTestResult{
+						URL: task.targetURL, Online: false, LatencyMs: latency,
+						Message: fmt.Sprintf("Failed: %v", err),
+					}
+					return
+				}
+
+				liveCats, err := client.GetLiveCategories()
+				if err != nil {
+					summaries[task.providerIndex].Results[task.resultIndex] = urlTestResult{
+						URL: task.targetURL, Online: false, LatencyMs: latency,
+						Message: fmt.Sprintf("Auth ok, category fetch error: %v", err),
+					}
+					return
+				}
+
+				expDateStr := ""
+				if client.UserInfo.ExpDate != nil && !client.UserInfo.ExpDate.IsZero() {
+					expDateStr = client.UserInfo.ExpDate.Time.Format("2006-01-02")
+				}
+				maxConnStr := fmt.Sprintf("%d", client.UserInfo.MaxConnections)
+
+				summaries[task.providerIndex].Results[task.resultIndex] = urlTestResult{
+					URL: task.targetURL, Online: true, LatencyMs: latency,
+					CategoriesCount: len(liveCats),
+					Message:         fmt.Sprintf("Online! %d live categories", len(liveCats)),
+					Status:          client.UserInfo.Status,
+					ExpDate:         expDateStr,
+					MaxConnections:  maxConnStr,
+					ServerURL:       client.ServerInfo.URL,
+				}
+			}(task)
+		}
+		batchWG.Wait()
+	}
+
+	for providerIndex := range summaries {
+		for _, result := range summaries[providerIndex].Results {
+			if result.Online {
+				summaries[providerIndex].Online = true
+				break
+			}
+		}
+	}
 
 	ctx.JSON(http.StatusOK, gin.H{
 		"providers": summaries,
@@ -1327,10 +1341,10 @@ func (c *Config) adminTestVpnProxy(ctx *gin.Context) {
 	}
 
 	ctx.JSON(http.StatusOK, gin.H{
-		"online":   true,
-		"ip":       ipInfo.IP,
-		"latency":  latencyMs,
-		"message":  fmt.Sprintf("Proxy connected successfully! Outbound IP: %s (%dms)", ipInfo.IP, latencyMs),
+		"online":  true,
+		"ip":      ipInfo.IP,
+		"latency": latencyMs,
+		"message": fmt.Sprintf("Proxy connected successfully! Outbound IP: %s (%dms)", ipInfo.IP, latencyMs),
 	})
 }
 
@@ -2209,7 +2223,7 @@ elif [ -x /host/bin/nsenter ]; then
   chroot /host /bin/nsenter -t 1 -m -u -n -i -p -- sh -c %s
 else
   chroot /host sh -c %s
-fi`, strconv.Quote(script), strconv.Quote(script), strconv.Quote(script), strconv.Quote("mount -t proc proc /proc 2>/dev/null || true; " + script)),
+fi`, strconv.Quote(script), strconv.Quote(script), strconv.Quote(script), strconv.Quote("mount -t proc proc /proc 2>/dev/null || true; "+script)),
 		},
 		"HostConfig": map[string]interface{}{
 			"PidMode": "host",
@@ -2465,6 +2479,3 @@ func parseDockerLogs(body []byte) string {
 	}
 	return clean.String()
 }
-
-
-
