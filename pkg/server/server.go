@@ -96,6 +96,7 @@ type StreamRoutingTarget struct {
 	StreamType    string // "live", "movie", "series"
 	Name          string
 	EPGChannelID  string
+	CategoryGroup string
 }
 
 // Config represent the server configuration
@@ -614,6 +615,9 @@ func (c *Config) RegisterStreamTarget(virtualID string, target StreamRoutingTarg
 	if c.streamRoutingMap == nil {
 		c.streamRoutingMap = make(map[string]StreamRoutingTarget)
 	}
+	if existing, ok := c.streamRoutingMap[virtualID]; ok && target.CategoryGroup == "" {
+		target.CategoryGroup = existing.CategoryGroup
+	}
 	c.streamRoutingMap[virtualID] = target
 	c.streamRoutingLock.Unlock()
 }
@@ -628,6 +632,9 @@ func (c *Config) RegisterStreamTargetsBatch(targets map[string]StreamRoutingTarg
 		c.streamRoutingMap = make(map[string]StreamRoutingTarget, len(targets))
 	}
 	for k, v := range targets {
+		if existing, ok := c.streamRoutingMap[k]; ok && v.CategoryGroup == "" {
+			v.CategoryGroup = existing.CategoryGroup
+		}
 		c.streamRoutingMap[k] = v
 	}
 	c.streamRoutingLock.Unlock()
@@ -689,6 +696,12 @@ func (c *Config) EnsureLiveStreamMetadataLoaded() {
 	if err != nil {
 		return
 	}
+	categoryGroups := make(map[string]string)
+	if categories, err := client.GetLiveCategories(); err == nil {
+		for _, category := range categories {
+			categoryGroups[fmt.Sprint(category.ID)] = epgGroupFromCategoryName(category.Name)
+		}
+	}
 	live, err := client.GetLiveStreams("")
 	if err != nil || len(live) == 0 {
 		return
@@ -696,9 +709,10 @@ func (c *Config) EnsureLiveStreamMetadataLoaded() {
 	batch := make(map[string]StreamRoutingTarget, len(live))
 	for _, stream := range live {
 		rawID := fmt.Sprint(stream.ID)
+		categoryGroup := categoryGroups[fmt.Sprint(stream.CategoryID)]
 		epgID := stream.EPGChannelID
 		if c.epgEnricher != nil {
-			if matched := c.epgEnricher.ResolveChannelEPGID(rawID, stream.Name, epgID); matched != "" {
+			if matched := c.epgEnricher.ResolveChannelEPGIDForGroup(rawID, stream.Name, epgID, categoryGroup); matched != "" {
 				epgID = matched
 			}
 		}
@@ -708,6 +722,7 @@ func (c *Config) EnsureLiveStreamMetadataLoaded() {
 			StreamType:    "live",
 			Name:          stream.Name,
 			EPGChannelID:  epgID,
+			CategoryGroup: categoryGroup,
 		}
 	}
 	c.RegisterStreamTargetsBatch(batch)
@@ -819,4 +834,3 @@ func (c *Config) IsPassOriginalUserAgent() bool {
 	}
 	return false
 }
-

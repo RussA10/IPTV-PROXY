@@ -143,8 +143,6 @@ func (c *Config) cacheXtreamM3uForUser(playlist *m3u.Playlist, cacheName string,
 	return nil
 }
 
-
-
 func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Playlist, error) {
 	log.Printf("[iptv-proxy] xtreamGenerateM3u called with extension: %s", extension)
 
@@ -189,8 +187,9 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 				for _, stream := range live {
 					track := m3u.Track{Name: stream.Name, Length: -1, URI: "", Tags: nil}
 					epgID := stream.EPGChannelID
+					epgGroup := epgGroupFromCategoryName(category.Name)
 					if c.epgEnricher != nil {
-						if matched := c.epgEnricher.ResolveChannelEPGID(fmt.Sprint(stream.ID), stream.Name, epgID); matched != "" {
+						if matched := c.epgEnricher.ResolveChannelEPGIDForGroup(fmt.Sprint(stream.ID), stream.Name, epgID, epgGroup); matched != "" {
 							epgID = matched
 						}
 					}
@@ -222,6 +221,7 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 						StreamType:    "live",
 						Name:          stream.Name,
 						EPGChannelID:  epgID,
+						CategoryGroup: epgGroup,
 					})
 
 					track.URI = fmt.Sprintf("%s/%s%s/%s/%s%s", prov.XtreamBaseURL, livePrefix, prov.XtreamUser, prov.XtreamPassword, virtualID, ext)
@@ -433,7 +433,7 @@ func (c *Config) xtreamGet(ctx *gin.Context) {
 		ctx.AbortWithError(http.StatusInternalServerError, err) // nolint: errcheck
 		return
 	}
-	
+
 	// Apply filters to raw M3U
 	var filteredTracks []m3u.Track
 	for _, track := range playlist.Tracks {
@@ -843,8 +843,12 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 					if ep, ok := item["epg_channel_id"]; ok && ep != nil {
 						epgID = fmt.Sprint(ep)
 					}
+					categoryGroup := ""
+					if existing, ok := c.LookupStreamMetadata(virtualID); ok {
+						categoryGroup = existing.CategoryGroup
+					}
 					if streamType == "live" && c.epgEnricher != nil {
-						if matched := c.epgEnricher.ResolveChannelEPGID(rawID, chanName, epgID); matched != "" {
+						if matched := c.epgEnricher.ResolveChannelEPGIDForGroup(rawID, chanName, epgID, categoryGroup); matched != "" {
 							epgID = matched
 							item["epg_channel_id"] = matched
 						}
@@ -856,6 +860,7 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 						StreamType:    streamType,
 						Name:          chanName,
 						EPGChannelID:  epgID,
+						CategoryGroup: categoryGroup,
 					}
 				}
 				c.RegisterStreamTargetsBatch(batchTargets)
@@ -888,8 +893,12 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 							if ep, ok := item["epg_channel_id"]; ok && ep != nil {
 								epgID = fmt.Sprint(ep)
 							}
+							categoryGroup := ""
+							if existing, ok := c.LookupStreamMetadata(rawID); ok {
+								categoryGroup = existing.CategoryGroup
+							}
 							if streamType == "live" && c.epgEnricher != nil {
-								if matched := c.epgEnricher.ResolveChannelEPGID(rawID, chanName, epgID); matched != "" {
+								if matched := c.epgEnricher.ResolveChannelEPGIDForGroup(rawID, chanName, epgID, categoryGroup); matched != "" {
 									epgID = matched
 									item["epg_channel_id"] = matched
 								}
@@ -900,6 +909,7 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 								StreamType:    streamType,
 								Name:          chanName,
 								EPGChannelID:  epgID,
+								CategoryGroup: categoryGroup,
 							}
 						}
 						c.RegisterStreamTargetsBatch(singleBatch)
@@ -960,8 +970,12 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 						if ep, ok := item["epg_channel_id"]; ok && ep != nil {
 							epgID = fmt.Sprint(ep)
 						}
+						categoryGroup := ""
+						if existing, ok := c.LookupStreamMetadata(virtualID); ok {
+							categoryGroup = existing.CategoryGroup
+						}
 						if streamType == "live" && c.epgEnricher != nil {
-							if matched := c.epgEnricher.ResolveChannelEPGID(rawID, chanName, epgID); matched != "" {
+							if matched := c.epgEnricher.ResolveChannelEPGIDForGroup(rawID, chanName, epgID, categoryGroup); matched != "" {
 								epgID = matched
 								item["epg_channel_id"] = matched
 							}
@@ -973,6 +987,7 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 							StreamType:    streamType,
 							Name:          chanName,
 							EPGChannelID:  epgID,
+							CategoryGroup: categoryGroup,
 						}
 						aggregated = append(aggregated, item)
 					}

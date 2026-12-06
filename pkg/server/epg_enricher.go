@@ -91,9 +91,11 @@ type EPGEnricher struct {
 	customMappings map[string]string // streamID / channelName -> target epgChannelID
 
 	// Indexed EPG data
-	channels     map[string]EPGChannel   // raw xmltv channelID -> EPGChannel
-	channelIndex map[string]string       // normalizedKey -> canonical channelID
-	programsMap  map[string][]EPGProgram // canonical channelID -> sorted slice of EPGProgram
+	channels         map[string]EPGChannel   // raw xmltv channelID -> EPGChannel
+	channelIndex     map[string]string       // normalizedKey -> canonical channelID
+	programsMap      map[string][]EPGProgram // canonical channelID -> sorted slice of EPGProgram
+	categoryIndexes  map[string]map[string]string
+	categoryPrograms map[string]map[string][]EPGProgram
 
 	isRefreshing bool
 	onUpdate     func()
@@ -101,13 +103,15 @@ type EPGEnricher struct {
 
 func NewEPGEnricher(configPath, mappingsPath string) *EPGEnricher {
 	e := &EPGEnricher{
-		filePath:       configPath,
-		mappingsPath:   mappingsPath,
-		sources:        make([]EPGSourceItem, 0),
-		customMappings: make(map[string]string),
-		channels:       make(map[string]EPGChannel),
-		channelIndex:   make(map[string]string),
-		programsMap:    make(map[string][]EPGProgram),
+		filePath:         configPath,
+		mappingsPath:     mappingsPath,
+		sources:          make([]EPGSourceItem, 0),
+		customMappings:   make(map[string]string),
+		channels:         make(map[string]EPGChannel),
+		channelIndex:     make(map[string]string),
+		programsMap:      make(map[string][]EPGProgram),
+		categoryIndexes:  make(map[string]map[string]string),
+		categoryPrograms: make(map[string]map[string][]EPGProgram),
 	}
 	e.loadConfig()
 	e.loadCustomMappings()
@@ -415,6 +419,8 @@ func (e *EPGEnricher) RefreshAll(force bool) {
 	newProgMap := make(map[string][]EPGProgram)
 	newChannels := make(map[string]EPGChannel)
 	newIndex := make(map[string]string)
+	categoryPrograms := make(map[string]map[string][]EPGProgram)
+	categoryIndexes := make(map[string]map[string]string)
 
 	now := time.Now()
 	// Retention window: now - 6 hours to now + 36 hours keeps memory footprint minimal
@@ -451,8 +457,35 @@ func (e *EPGEnricher) RefreshAll(force bool) {
 			reader = io.MultiReader(bytes.NewReader(bufHeader[:nRead]), body)
 		}
 
-		cCount, pCount, errParse := parseXMLTVStream(reader, windowStart, windowEnd, newProgMap, newChannels, newIndex)
+		sourcePrograms := make(map[string][]EPGProgram)
+		sourceChannels := make(map[string]EPGChannel)
+		sourceIndex := make(map[string]string)
+		cCount, pCount, errParse := parseXMLTVStream(reader, windowStart, windowEnd, sourcePrograms, sourceChannels, sourceIndex)
 		body.Close()
+		categoryGroup := epgSourceCategoryGroup(s)
+		for id, channel := range sourceChannels {
+			newChannels[id] = channel
+		}
+		if categoryGroup == "" {
+			for id, programs := range sourcePrograms {
+				newProgMap[id] = append(newProgMap[id], programs...)
+			}
+			for key, id := range sourceIndex {
+				newIndex[key] = id
+			}
+		}
+		if categoryGroup != "" {
+			if categoryPrograms[categoryGroup] == nil {
+				categoryPrograms[categoryGroup] = make(map[string][]EPGProgram)
+				categoryIndexes[categoryGroup] = make(map[string]string)
+			}
+			for id, programs := range sourcePrograms {
+				categoryPrograms[categoryGroup][id] = append(categoryPrograms[categoryGroup][id], programs...)
+			}
+			for key, id := range sourceIndex {
+				categoryIndexes[categoryGroup][key] = id
+			}
+		}
 
 		if errParse != nil {
 			log.Printf("[iptv-proxy] Warning parsing XMLTV %s: %v (indexed %d channels, %d programs)", s.URL, errParse, cCount, pCount)
@@ -483,6 +516,8 @@ func (e *EPGEnricher) RefreshAll(force bool) {
 	e.programsMap = newProgMap
 	e.channels = newChannels
 	e.channelIndex = newIndex
+	e.categoryPrograms = categoryPrograms
+	e.categoryIndexes = categoryIndexes
 	e.mu.Unlock()
 
 	log.Printf("[iptv-proxy] External EPG index updated: total %d channels, %d schedule entries ready.", len(newChannels), len(newProgMap))
@@ -807,10 +842,47 @@ func parseXMLTVStream(
 // 1. Manual user overrides (/data/epg_mappings.json)
 // 2. Existing original epg_channel_id if already valid
 // 3. Normalized fuzzy matching across all external XMLTV channels and display names
+func epgSourceCategoryGroup(source EPGSourceItem) string {
+	name := strings.ToLower(source.Name)
+	url := strings.ToLower(source.URL)
+	switch {
+	case strings.Contains(url, "epg_ripper_ca2.xml.gz"), strings.Contains(url, "epg.lat/files/ca.xml.gz"), strings.Contains(name, "canada & québec"), strings.Contains(name, "canada & quebec"), strings.Contains(name, "canada alternate"):
+		return "AM"
+	case strings.Contains(url, "epg_ripper_us2.xml.gz"), strings.Contains(name, "united states"):
+		return "AM"
+	case strings.Contains(url, "epg_ripper_fr1.xml.gz"), strings.Contains(name, "france"):
+		return "EU"
+	case source.ID == "preset_ca_quebec" || source.ID == "preset_ca_backup" || source.ID == "preset_us":
+		return "AM"
+	case source.ID == "preset_fr":
+		return "EU"
+	default:
+		return ""
+	}
+}
+
+func epgGroupFromCategoryName(categoryName string) string {
+	categoryName = strings.TrimSpace(categoryName)
+	if closeBracket := strings.Index(categoryName, "]"); strings.HasPrefix(categoryName, "[") && closeBracket >= 0 {
+		categoryName = strings.TrimSpace(categoryName[closeBracket+1:])
+	}
+	if pipe := strings.Index(categoryName, "|"); pipe >= 0 {
+		categoryName = categoryName[:pipe]
+	}
+	return strings.ToUpper(strings.TrimSpace(categoryName))
+}
+
 func (e *EPGEnricher) ResolveChannelEPGID(streamID, channelName, origEPGID string) string {
+	return e.ResolveChannelEPGIDForGroup(streamID, channelName, origEPGID, "")
+}
+
+func (e *EPGEnricher) ResolveChannelEPGIDForGroup(streamID, channelName, origEPGID, categoryGroup string) string {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
+	return e.resolveChannelEPGIDForGroupLocked(streamID, channelName, origEPGID, categoryGroup)
+}
 
+func (e *EPGEnricher) resolveChannelEPGIDForGroupLocked(streamID, channelName, origEPGID, categoryGroup string) string {
 	// 1. Custom overrides (by stream ID, exact name, or normalized name)
 	if e.customMappings != nil {
 		if target, ok := e.customMappings[streamID]; ok && target != "" {
@@ -825,15 +897,17 @@ func (e *EPGEnricher) ResolveChannelEPGID(streamID, channelName, origEPGID strin
 		}
 	}
 
-	// 2. If origEPGID is already a known channel in our index, keep it
+	channelIndex := e.channelIndex
+	if categoryGroup == "AM" || categoryGroup == "EU" {
+		channelIndex = e.categoryIndexes[strings.ToUpper(categoryGroup)]
+	}
+
+	// 2. If origEPGID is already a known channel in the selected index, keep it
 	if origEPGID != "" {
-		if _, ok := e.channels[origEPGID]; ok {
-			return origEPGID
-		}
-		if canonID, ok := e.channelIndex[strings.ToLower(origEPGID)]; ok {
+		if canonID, ok := channelIndex[strings.ToLower(origEPGID)]; ok {
 			return canonID
 		}
-		if canonID, ok := e.channelIndex[NormalizeEPGChannelKey(origEPGID)]; ok {
+		if canonID, ok := channelIndex[NormalizeEPGChannelKey(origEPGID)]; ok {
 			return canonID
 		}
 	}
@@ -841,7 +915,7 @@ func (e *EPGEnricher) ResolveChannelEPGID(streamID, channelName, origEPGID strin
 	// 3. Match by normalized channel name
 	normKey := NormalizeEPGChannelKey(channelName)
 	if normKey != "" {
-		if canonID, ok := e.channelIndex[normKey]; ok {
+		if canonID, ok := channelIndex[normKey]; ok {
 			return canonID
 		}
 	}
@@ -969,7 +1043,7 @@ func (e *EPGEnricher) EnrichXMLTV(rawXML []byte, liveChannels []StreamRoutingTar
 		streamID := target.OriginalID
 		resolvedEPG := target.EPGChannelID
 		if resolvedEPG == "" {
-			resolvedEPG = e.ResolveChannelEPGID(streamID, target.Name, "")
+			resolvedEPG = e.resolveChannelEPGIDForGroupLocked(streamID, target.Name, "", target.CategoryGroup)
 		}
 
 		// Channel IDs to register for this live stream in TiviMate
@@ -979,20 +1053,26 @@ func (e *EPGEnricher) EnrichXMLTV(rawXML []byte, liveChannels []StreamRoutingTar
 		}
 
 		// Find programs from our indexed external sources
+		programsMap := e.programsMap
+		channelIndex := e.channelIndex
+		if target.CategoryGroup == "AM" || target.CategoryGroup == "EU" {
+			programsMap = e.categoryPrograms[target.CategoryGroup]
+			channelIndex = e.categoryIndexes[target.CategoryGroup]
+		}
 		var progs []EPGProgram
 		if resolvedEPG != "" {
-			if p, ok := e.programsMap[resolvedEPG]; ok && len(p) > 0 {
+			if p, ok := programsMap[resolvedEPG]; ok && len(p) > 0 {
 				progs = p
-			} else if canonID, ok2 := e.channelIndex[NormalizeEPGChannelKey(resolvedEPG)]; ok2 {
-				if p2, ok3 := e.programsMap[canonID]; ok3 && len(p2) > 0 {
+			} else if canonID, ok2 := channelIndex[NormalizeEPGChannelKey(resolvedEPG)]; ok2 {
+				if p2, ok3 := programsMap[canonID]; ok3 && len(p2) > 0 {
 					progs = p2
 				}
 			}
 		}
 		if len(progs) == 0 {
 			normName := NormalizeEPGChannelKey(target.Name)
-			if canonID, ok := e.channelIndex[normName]; ok {
-				progs = e.programsMap[canonID]
+			if canonID, ok := channelIndex[normName]; ok {
+				progs = programsMap[canonID]
 			}
 		}
 
@@ -1032,6 +1112,13 @@ func (e *EPGEnricher) EnrichXMLTV(rawXML []byte, liveChannels []StreamRoutingTar
 
 		if progs, ok := e.programsMap[cid]; ok && len(progs) > 0 {
 			channelsToPrograms[cid] = progs
+		} else {
+			for _, groupPrograms := range e.categoryPrograms {
+				if progs, ok := groupPrograms[cid]; ok && len(progs) > 0 {
+					channelsToPrograms[cid] = progs
+					break
+				}
+			}
 		}
 	}
 
