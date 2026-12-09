@@ -92,6 +92,7 @@ var endpointAntiColision = strings.Split(uuid.NewV4().String(), "-")[0]
 // StreamRoutingTarget maps a virtual stream ID to its upstream provider and original ID.
 type StreamRoutingTarget struct {
 	ProviderIndex int
+	VirtualID     string
 	OriginalID    string
 	StreamType    string // "live", "movie", "series"
 	Name          string
@@ -200,12 +201,7 @@ func NewServer(cfgData *config.ProxyConfig) (*Config, error) {
 	cfg.userManager = config.NewUserManager(usersPath, cfgData.User.String(), cfgData.Password.String())
 	cfg.epgEnricher = NewEPGEnricher(filepath.Join(dataDir, "epg_sources.json"), filepath.Join(dataDir, "epg_mappings.json"))
 	cfg.epgEnricher.SetOnUpdate(func() {
-		if cfg.xmltvCache != nil {
-			cfg.xmltvCache.Clear()
-		}
-		if cfg.metadataCache != nil {
-			cfg.metadataCache.Clear()
-		}
+		cfg.InvalidateEPGCaches()
 	})
 
 	// Apply SOCKS / VPN proxy if configured in provider.json
@@ -664,6 +660,28 @@ func (c *Config) LookupStreamMetadata(rawID string) (StreamRoutingTarget, bool) 
 	return StreamRoutingTarget{}, false
 }
 
+// InvalidateEPGCaches clears all cached XMLTV, Xtream metadata, and M3U responses
+// so updated EPG mappings or refreshed sources are served immediately to clients.
+func (c *Config) InvalidateEPGCaches() {
+	if c == nil {
+		return
+	}
+	if c.xmltvCache != nil {
+		c.xmltvCache.Clear()
+	}
+	if c.metadataCache != nil {
+		c.metadataCache.Clear()
+	}
+	xtreamM3uCacheLock.Lock()
+	xtreamM3uCache = map[string]cacheMeta{}
+	xtreamM3uCacheLock.Unlock()
+
+	rawPlaylistCacheLock.Lock()
+	rawPlaylistCache = map[string]*m3u.Playlist{}
+	rawPlaylistCacheTime = map[string]time.Time{}
+	rawPlaylistCacheLock.Unlock()
+}
+
 // GetLiveStreamMetadataList returns all cached live stream metadata entries.
 func (c *Config) GetLiveStreamMetadataList() []StreamRoutingTarget {
 	if c == nil {
@@ -675,8 +693,11 @@ func (c *Config) GetLiveStreamMetadataList() []StreamRoutingTarget {
 		return nil
 	}
 	out := make([]StreamRoutingTarget, 0, len(c.streamRoutingMap))
-	for _, v := range c.streamRoutingMap {
+	for k, v := range c.streamRoutingMap {
 		if v.StreamType == "live" && v.Name != "" {
+			if v.VirtualID == "" {
+				v.VirtualID = k
+			}
 			out = append(out, v)
 		}
 	}

@@ -1264,12 +1264,7 @@ func (c *Config) adminSaveEPGMappings(ctx *gin.Context) {
 	if payload.Sources != nil {
 		c.epgEnricher.SaveCustomMappingSources(payload.Sources)
 	}
-	if c.xmltvCache != nil {
-		c.xmltvCache.Clear()
-	}
-	if c.metadataCache != nil {
-		c.metadataCache.Clear()
-	}
+	c.InvalidateEPGCaches()
 	ctx.JSON(http.StatusOK, gin.H{
 		"status":   "success",
 		"mappings": c.epgEnricher.GetCustomMappings(),

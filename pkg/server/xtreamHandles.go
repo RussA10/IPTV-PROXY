@@ -186,10 +186,21 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 
 				for _, stream := range live {
 					track := m3u.Track{Name: stream.Name, Length: -1, URI: "", Tags: nil}
+					origID := fmt.Sprint(stream.ID)
+					var virtualID string
+					origNum, numErr := strconv.Atoi(origID)
+					if numErr == nil && provIdx > 0 {
+						virtualID = strconv.Itoa(EncodeVirtualStreamID(provIdx, origNum))
+					} else if provIdx > 0 {
+						virtualID = fmt.Sprintf("p%d_%s", provIdx, origID)
+					} else {
+						virtualID = origID
+					}
+
 					epgID := stream.EPGChannelID
 					epgGroup := epgGroupFromCategoryName(category.Name)
 					if c.epgEnricher != nil {
-						epgID = c.epgEnricher.ResolveChannelEPGIDForGroup(fmt.Sprint(stream.ID), stream.Name, epgID, epgGroup)
+						epgID = c.epgEnricher.ResolveChannelEPGIDForIDs(origID, virtualID, stream.Name, epgID, epgGroup)
 					}
 					if epgID != "" {
 						track.Tags = append(track.Tags, m3u.Tag{Name: "tvg-id", Value: epgID})
@@ -202,19 +213,9 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 					}
 					track.Tags = append(track.Tags, m3u.Tag{Name: "group-title", Value: catDisplayName})
 
-					origID := fmt.Sprint(stream.ID)
-					var virtualID string
-					origNum, numErr := strconv.Atoi(origID)
-					if numErr == nil && provIdx > 0 {
-						virtualID = strconv.Itoa(EncodeVirtualStreamID(provIdx, origNum))
-					} else if provIdx > 0 {
-						virtualID = fmt.Sprintf("p%d_%s", provIdx, origID)
-					} else {
-						virtualID = origID
-					}
-
 					c.RegisterStreamTarget(virtualID, StreamRoutingTarget{
 						ProviderIndex: provIdx,
+						VirtualID:     virtualID,
 						OriginalID:    origID,
 						StreamType:    "live",
 						Name:          stream.Name,
@@ -846,12 +847,13 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 						categoryGroup = existing.CategoryGroup
 					}
 					if streamType == "live" && c.epgEnricher != nil {
-						epgID = c.epgEnricher.ResolveChannelEPGIDForGroup(rawID, chanName, epgID, categoryGroup)
+						epgID = c.epgEnricher.ResolveChannelEPGIDForIDs(rawID, virtualID, chanName, epgID, categoryGroup)
 						item["epg_channel_id"] = epgID
 					}
 
 					batchTargets[virtualID] = StreamRoutingTarget{
 						ProviderIndex: provIdx,
+						VirtualID:     virtualID,
 						OriginalID:    rawID,
 						StreamType:    streamType,
 						Name:          chanName,
@@ -894,11 +896,12 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 								categoryGroup = existing.CategoryGroup
 							}
 							if streamType == "live" && c.epgEnricher != nil {
-								epgID = c.epgEnricher.ResolveChannelEPGIDForGroup(rawID, chanName, epgID, categoryGroup)
+								epgID = c.epgEnricher.ResolveChannelEPGIDForIDs(rawID, rawID, chanName, epgID, categoryGroup)
 								item["epg_channel_id"] = epgID
 							}
 							singleBatch[rawID] = StreamRoutingTarget{
 								ProviderIndex: 0,
+								VirtualID:     rawID,
 								OriginalID:    rawID,
 								StreamType:    streamType,
 								Name:          chanName,
@@ -969,12 +972,13 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 							categoryGroup = existing.CategoryGroup
 						}
 						if streamType == "live" && c.epgEnricher != nil {
-							epgID = c.epgEnricher.ResolveChannelEPGIDForGroup(rawID, chanName, epgID, categoryGroup)
+							epgID = c.epgEnricher.ResolveChannelEPGIDForIDs(rawID, virtualID, chanName, epgID, categoryGroup)
 							item["epg_channel_id"] = epgID
 						}
 
 						batchTargets[virtualID] = StreamRoutingTarget{
 							ProviderIndex: provIdx,
+							VirtualID:     virtualID,
 							OriginalID:    rawID,
 							StreamType:    streamType,
 							Name:          chanName,
@@ -1082,12 +1086,18 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 			meta, ok := c.LookupStreamMetadata(streamID)
 			chanName := ""
 			epgID := ""
+			origMetaID := streamID
+			categoryGroup := ""
 			if ok {
 				chanName = meta.Name
 				epgID = meta.EPGChannelID
+				if meta.OriginalID != "" {
+					origMetaID = meta.OriginalID
+				}
+				categoryGroup = meta.CategoryGroup
 			}
-			epgID = c.epgEnricher.ResolveChannelEPGID(streamID, chanName, epgID)
-			sourceID := c.epgEnricher.GetCustomMappingSource(streamID, chanName)
+			epgID = c.epgEnricher.ResolveChannelEPGIDForIDs(origMetaID, streamID, chanName, epgID, categoryGroup)
+			sourceID := c.epgEnricher.GetCustomMappingSourceForIDs(origMetaID, streamID, chanName)
 
 			if respBytes, errM := json.Marshal(resp); errM == nil && len(respBytes) > 0 {
 				var epgData map[string]interface{}
@@ -1129,6 +1139,7 @@ func (c *Config) xtreamXMLTV(ctx *gin.Context) {
 
 	if ok {
 		log.Printf("[iptv-proxy] %v | %s | xmltv.php cache hit (expired: %v)\n", time.Now().Format("2006/01/02 - 15:04:05"), ctx.ClientIP(), isExpired)
+		ctx.Header("Cache-Control", "no-store, no-cache, must-revalidate")
 		ctx.Data(http.StatusOK, entry.contentType, entry.payload)
 
 		if isExpired {
@@ -1195,6 +1206,7 @@ func (c *Config) xtreamXMLTV(ctx *gin.Context) {
 	}
 
 	c.xmltvCache.Set(cacheKey, resp, "application/xml")
+	ctx.Header("Cache-Control", "no-store, no-cache, must-revalidate")
 	ctx.Data(http.StatusOK, "application/xml", resp)
 }
 

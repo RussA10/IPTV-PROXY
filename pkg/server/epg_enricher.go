@@ -339,16 +339,44 @@ func (e *EPGEnricher) GetCustomMappingSources() map[string]string {
 	return res
 }
 
+func (e *EPGEnricher) lookupCustomMappingLocked(streamID, virtualID, channelName string) (string, bool) {
+	if e.customMappings == nil {
+		return "", false
+	}
+	for _, key := range []string{virtualID, streamID, channelName, NormalizeEPGChannelKey(channelName)} {
+		if key == "" {
+			continue
+		}
+		if target, ok := e.customMappings[key]; ok {
+			return target, true
+		}
+	}
+	return "", false
+}
+
+func (e *EPGEnricher) lookupCustomSourceLocked(streamID, virtualID, channelName string) string {
+	if e.customMappingSources == nil {
+		return ""
+	}
+	for _, key := range []string{virtualID, streamID, channelName, NormalizeEPGChannelKey(channelName)} {
+		if key == "" {
+			continue
+		}
+		if sourceID := e.customMappingSources[key]; sourceID != "" {
+			return sourceID
+		}
+	}
+	return ""
+}
+
 func (e *EPGEnricher) GetCustomMappingSource(streamID, channelName string) string {
+	return e.GetCustomMappingSourceForIDs(streamID, "", channelName)
+}
+
+func (e *EPGEnricher) GetCustomMappingSourceForIDs(streamID, virtualID, channelName string) string {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	if sourceID := e.customMappingSources[streamID]; sourceID != "" {
-		return sourceID
-	}
-	if sourceID := e.customMappingSources[channelName]; sourceID != "" {
-		return sourceID
-	}
-	return e.customMappingSources[NormalizeEPGChannelKey(channelName)]
+	return e.lookupCustomSourceLocked(streamID, virtualID, channelName)
 }
 
 func (e *EPGEnricher) SaveCustomMappingSources(sources map[string]string) {
@@ -1144,49 +1172,65 @@ func epgGroupFromCategoryName(categoryName string) string {
 }
 
 func (e *EPGEnricher) ResolveChannelEPGID(streamID, channelName, origEPGID string) string {
-	return e.ResolveChannelEPGIDForGroup(streamID, channelName, origEPGID, "")
+	return e.ResolveChannelEPGIDForIDs(streamID, "", channelName, origEPGID, "")
 }
 
 func (e *EPGEnricher) ResolveChannelEPGIDForGroup(streamID, channelName, origEPGID, categoryGroup string) string {
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-	return e.resolveChannelEPGIDForGroupLocked(streamID, channelName, origEPGID, categoryGroup)
+	return e.ResolveChannelEPGIDForIDs(streamID, "", channelName, origEPGID, categoryGroup)
 }
 
-func (e *EPGEnricher) resolveChannelEPGIDForGroupLocked(streamID, channelName, origEPGID, categoryGroup string) string {
-	// 1. Custom overrides (by stream ID, exact name, or normalized name)
-	if e.customMappings != nil {
-		if target, ok := e.customMappings[streamID]; ok {
-			return target
-		}
-		if target, ok := e.customMappings[channelName]; ok {
-			return target
-		}
-		normName := NormalizeEPGChannelKey(channelName)
-		if target, ok := e.customMappings[normName]; ok {
-			return target
-		}
-	}
+func (e *EPGEnricher) ResolveChannelEPGIDForIDs(streamID, virtualID, channelName, origEPGID, categoryGroup string) string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.resolveChannelEPGIDForIDsLocked(streamID, virtualID, channelName, origEPGID, categoryGroup)
+}
 
-	channelIndex := e.channelIndex
-	if categoryGroup == "AM" || categoryGroup == "EU" {
-		channelIndex = e.categoryIndexes[strings.ToUpper(categoryGroup)]
+func matchChannelIndex(index map[string]string, origEPGID, normName string) string {
+	if len(index) == 0 {
+		return ""
 	}
-
-	// 2. If origEPGID is already a known channel in the selected index, keep it
 	if origEPGID != "" {
-		if canonID, ok := channelIndex[strings.ToLower(origEPGID)]; ok {
+		if canonID, ok := index[strings.ToLower(origEPGID)]; ok {
 			return canonID
 		}
-		if canonID, ok := channelIndex[NormalizeEPGChannelKey(origEPGID)]; ok {
+		if canonID, ok := index[NormalizeEPGChannelKey(origEPGID)]; ok {
+			return canonID
+		}
+	}
+	if normName != "" {
+		if canonID, ok := index[normName]; ok {
+			return canonID
+		}
+	}
+	return ""
+}
+
+func (e *EPGEnricher) resolveChannelEPGIDForIDsLocked(streamID, virtualID, channelName, origEPGID, categoryGroup string) string {
+	// 1. Custom overrides (by virtual ID, stream ID, exact name, or normalized name)
+	if target, ok := e.lookupCustomMappingLocked(streamID, virtualID, channelName); ok {
+		return target
+	}
+
+	upperGroup := strings.ToUpper(categoryGroup)
+	normKey := NormalizeEPGChannelKey(channelName)
+	if upperGroup == "AM" || upperGroup == "EU" {
+		if canonID := matchChannelIndex(e.categoryIndexes[upperGroup], origEPGID, normKey); canonID != "" {
 			return canonID
 		}
 	}
 
-	// 3. Match by normalized channel name
-	normKey := NormalizeEPGChannelKey(channelName)
-	if normKey != "" {
-		if canonID, ok := channelIndex[normKey]; ok {
+	// 2. Search general index (non-preset/custom XMLTV sources)
+	if canonID := matchChannelIndex(e.channelIndex, origEPGID, normKey); canonID != "" {
+		return canonID
+	}
+
+	// 3. Fallback across regional preset indexes ("AM", "EU") when categoryGroup is
+	//    more specific (e.g. "CA", "QC", "FR", "SPORTS") or empty.
+	for _, group := range []string{"AM", "EU"} {
+		if group == upperGroup {
+			continue
+		}
+		if canonID := matchChannelIndex(e.categoryIndexes[group], origEPGID, normKey); canonID != "" {
 			return canonID
 		}
 	}
@@ -1345,6 +1389,67 @@ func (e *EPGEnricher) EnrichXtreamEPGListings(channelName, epgID string, rawList
 	return rawListings
 }
 
+func findProgramsInStore(programsMap map[string][]EPGProgram, channelIndex map[string]string, resolvedEPG, channelName string) []EPGProgram {
+	if len(programsMap) == 0 {
+		return nil
+	}
+	if resolvedEPG != "" {
+		if p := programsMap[resolvedEPG]; len(p) > 0 {
+			return p
+		}
+		if canonID := channelIndex[strings.ToLower(resolvedEPG)]; canonID != "" {
+			if p := programsMap[canonID]; len(p) > 0 {
+				return p
+			}
+		}
+		if canonID := channelIndex[NormalizeEPGChannelKey(resolvedEPG)]; canonID != "" {
+			if p := programsMap[canonID]; len(p) > 0 {
+				return p
+			}
+		}
+	}
+	if normName := NormalizeEPGChannelKey(channelName); normName != "" {
+		if canonID := channelIndex[normName]; canonID != "" {
+			if p := programsMap[canonID]; len(p) > 0 {
+				return p
+			}
+		}
+	}
+	return nil
+}
+
+func (e *EPGEnricher) lookupProgramsForTargetLocked(target StreamRoutingTarget, resolvedEPG string) []EPGProgram {
+	sourceID := e.lookupCustomSourceLocked(target.OriginalID, target.VirtualID, target.Name)
+	if sourceID != "" {
+		if progs := findProgramsInStore(e.sourcePrograms[sourceID], e.sourceIndexes[sourceID], resolvedEPG, target.Name); len(progs) > 0 {
+			return progs
+		}
+	}
+
+	if customTarget, hasCustom := e.lookupCustomMappingLocked(target.OriginalID, target.VirtualID, target.Name); hasCustom && customTarget == "" {
+		return nil
+	}
+
+	upperGroup := strings.ToUpper(target.CategoryGroup)
+	if upperGroup == "AM" || upperGroup == "EU" {
+		if progs := findProgramsInStore(e.categoryPrograms[upperGroup], e.categoryIndexes[upperGroup], resolvedEPG, target.Name); len(progs) > 0 {
+			return progs
+		}
+	}
+	if progs := findProgramsInStore(e.programsMap, e.channelIndex, resolvedEPG, target.Name); len(progs) > 0 {
+		return progs
+	}
+	for _, group := range []string{"AM", "EU"} {
+		if group == upperGroup {
+			continue
+		}
+		if progs := findProgramsInStore(e.categoryPrograms[group], e.categoryIndexes[group], resolvedEPG, target.Name); len(progs) > 0 {
+			return progs
+		}
+	}
+	return nil
+}
+
 // EnrichXMLTV creates or enriches the complete XMLTV guide requested by TiviMate & other players.
 // It injects full <channel> and <programme> schedules for all matched live streams and external channels.
 func (e *EPGEnricher) EnrichXMLTV(rawXML []byte, liveChannels []StreamRoutingTarget) []byte {
@@ -1366,52 +1471,21 @@ func (e *EPGEnricher) EnrichXMLTV(rawXML []byte, liveChannels []StreamRoutingTar
 		}
 
 		streamID := target.OriginalID
-		resolvedEPG := target.EPGChannelID
-		if resolvedEPG == "" {
-			resolvedEPG = e.resolveChannelEPGIDForGroupLocked(streamID, target.Name, "", target.CategoryGroup)
-		}
+		resolvedEPG := e.resolveChannelEPGIDForIDsLocked(streamID, target.VirtualID, target.Name, target.EPGChannelID, target.CategoryGroup)
 
 		// Channel IDs to register for this live stream in TiviMate
-		aliasIDs := []string{streamID}
-		if resolvedEPG != "" && resolvedEPG != streamID {
+		aliasIDs := make([]string, 0, 3)
+		if target.VirtualID != "" {
+			aliasIDs = append(aliasIDs, target.VirtualID)
+		}
+		if streamID != "" && streamID != target.VirtualID {
+			aliasIDs = append(aliasIDs, streamID)
+		}
+		if resolvedEPG != "" && resolvedEPG != streamID && resolvedEPG != target.VirtualID {
 			aliasIDs = append(aliasIDs, resolvedEPG)
 		}
 
-		// Find programs from our indexed external sources
-		programsMap := e.programsMap
-		channelIndex := e.channelIndex
-		if target.CategoryGroup == "AM" || target.CategoryGroup == "EU" {
-			programsMap = e.categoryPrograms[target.CategoryGroup]
-			channelIndex = e.categoryIndexes[target.CategoryGroup]
-		}
-		var progs []EPGProgram
-		sourceID := e.customMappingSources[streamID]
-		if sourceID != "" {
-			programMap := e.sourcePrograms[sourceID]
-			channelIndex := e.sourceIndexes[sourceID]
-			if direct := programMap[resolvedEPG]; len(direct) > 0 {
-				progs = direct
-			} else if canonicalID := channelIndex[NormalizeEPGChannelKey(resolvedEPG)]; canonicalID != "" {
-				progs = programMap[canonicalID]
-			}
-		}
-		if resolvedEPG != "" && sourceID == "" {
-			if len(progs) == 0 {
-				if p, ok := programsMap[resolvedEPG]; ok && len(p) > 0 {
-					progs = p
-				} else if canonID, ok2 := channelIndex[NormalizeEPGChannelKey(resolvedEPG)]; ok2 {
-					if p2, ok3 := programsMap[canonID]; ok3 && len(p2) > 0 {
-						progs = p2
-					}
-				}
-			}
-		}
-		if len(progs) == 0 && sourceID == "" {
-			normName := NormalizeEPGChannelKey(target.Name)
-			if canonID, ok := channelIndex[normName]; ok {
-				progs = programsMap[canonID]
-			}
-		}
+		progs := e.lookupProgramsForTargetLocked(target, resolvedEPG)
 
 		for _, cid := range aliasIDs {
 			if cid == "" || emittedChannels[cid] {
