@@ -115,7 +115,10 @@ func (c *Config) adminRoutes(r *gin.RouterGroup) {
 	admin.POST("/api/epg-sources", c.adminSaveEPGSources)
 	admin.DELETE("/api/epg-sources/:id", c.adminDeleteEPGSource)
 	admin.POST("/api/epg-sources/refresh", c.adminRefreshEPGSources)
+	admin.POST("/api/epg-sources/:id/refresh", c.adminRefreshEPGSource)
 	admin.GET("/api/epg-channels", c.adminGetEPGChannels)
+	admin.GET("/api/epg-channel-options", c.adminGetEPGChannelOptions)
+	admin.GET("/api/epg-programme", c.adminGetEPGProgramme)
 	admin.GET("/api/epg-mappings", c.adminGetEPGMappings)
 	admin.POST("/api/epg-mappings", c.adminSaveEPGMappings)
 	admin.GET("/api/user-agent-settings", c.adminGetUserAgentSettings)
@@ -154,11 +157,11 @@ func (c *Config) adminGetCategories(ctx *gin.Context) {
 	enabled := c.GetEnabledProvidersOrFallback()
 	if len(enabled) == 0 {
 		ctx.JSON(http.StatusOK, gin.H{
-			"live":       []interface{}{},
-			"vod":        []interface{}{},
-			"series":     []interface{}{},
-			"filters":    filtersData,
-			"warning":    "No IPTV providers configured.",
+			"live":    []interface{}{},
+			"vod":     []interface{}{},
+			"series":  []interface{}{},
+			"filters": filtersData,
+			"warning": "No IPTV providers configured.",
 		})
 		return
 	}
@@ -314,10 +317,10 @@ func (c *Config) adminSaveProviders(ctx *gin.Context) {
 }
 
 type providerSummaryResult struct {
-	ID        string          `json:"id"`
-	Name      string          `json:"name"`
-	Online    bool            `json:"online"`
-	Results   []urlTestResult `json:"results"`
+	ID      string          `json:"id"`
+	Name    string          `json:"name"`
+	Online  bool            `json:"online"`
+	Results []urlTestResult `json:"results"`
 }
 
 func (c *Config) adminTestProviders(ctx *gin.Context) {
@@ -1161,6 +1164,15 @@ func (c *Config) adminRefreshEPGSources(ctx *gin.Context) {
 	})
 }
 
+func (c *Config) adminRefreshEPGSource(ctx *gin.Context) {
+	if c.epgEnricher == nil {
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "EPG enricher not initialized"})
+		return
+	}
+	go c.epgEnricher.RefreshSource(ctx.Param("id"))
+	ctx.JSON(http.StatusOK, gin.H{"status": "refreshing"})
+}
+
 func (c *Config) adminGetEPGChannels(ctx *gin.Context) {
 	if c.epgEnricher == nil {
 		ctx.JSON(http.StatusOK, gin.H{"channels": []EPGChannel{}})
@@ -1171,13 +1183,67 @@ func (c *Config) adminGetEPGChannels(ctx *gin.Context) {
 	})
 }
 
+func (c *Config) adminGetEPGChannelOptions(ctx *gin.Context) {
+	if c.epgEnricher == nil {
+		ctx.JSON(http.StatusOK, gin.H{"channels": []EPGChannelOption{}})
+		return
+	}
+	ctx.JSON(http.StatusOK, gin.H{"channels": c.epgEnricher.GetEPGChannelOptions(time.Now())})
+}
+
+func (c *Config) adminGetEPGProgramme(ctx *gin.Context) {
+	if c.epgEnricher == nil {
+		ctx.JSON(http.StatusOK, gin.H{"current": nil, "next": nil})
+		return
+	}
+	epgID := strings.TrimSpace(ctx.Query("epg_id"))
+	channelName := strings.TrimSpace(ctx.Query("channel_name"))
+	if epgID == "" && channelName == "" {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "epg_id or channel_name is required"})
+		return
+	}
+	sourceID := strings.TrimSpace(ctx.Query("source_id"))
+	windowHours := 3
+	if parsed, err := strconv.Atoi(ctx.Query("hours")); err == nil && parsed > 0 && parsed < windowHours {
+		windowHours = parsed
+	}
+	windowStart := time.Now().Truncate(time.Hour)
+	if parsed, err := strconv.ParseInt(ctx.Query("from"), 10, 64); err == nil && parsed > 0 {
+		windowStart = time.Unix(parsed, 0)
+	}
+	windowEnd := windowStart.Add(time.Duration(windowHours) * time.Hour)
+	programmes := c.epgEnricher.LookupProgrammesFromSource(channelName, epgID, sourceID)
+	if len(programmes) == 0 && sourceID != "" {
+		programmes = c.epgEnricher.LookupProgrammes(channelName, epgID)
+	}
+	now := time.Now()
+	windowed := make([]EPGProgram, 0, len(programmes))
+	var current, next *EPGProgram
+	for i := range programmes {
+		programme := programmes[i]
+		if !programme.End.After(windowStart) || !programme.Start.Before(windowEnd) {
+			continue
+		}
+		windowed = append(windowed, programme)
+		if !now.Before(programme.Start) && now.Before(programme.End) {
+			current = &programme
+		}
+		if programme.Start.After(now) && (next == nil || programme.Start.Before(next.Start)) {
+			next = &programme
+		}
+	}
+	ctx.JSON(http.StatusOK, gin.H{"current": current, "next": next, "programmes": windowed, "from": windowStart, "to": windowEnd, "hours": windowHours})
+}
+
 func (c *Config) adminGetEPGMappings(ctx *gin.Context) {
 	if c.epgEnricher == nil {
-		ctx.JSON(http.StatusOK, gin.H{"mappings": map[string]string{}})
+		ctx.JSON(http.StatusOK, gin.H{"mappings": map[string]string{}, "sources": map[string]string{}, "updated": map[string]time.Time{}})
 		return
 	}
 	ctx.JSON(http.StatusOK, gin.H{
 		"mappings": c.epgEnricher.GetCustomMappings(),
+		"sources":  c.epgEnricher.GetCustomMappingSources(),
+		"updated":  c.epgEnricher.GetCustomMappingUpdated(),
 	})
 }
 
@@ -1188,18 +1254,27 @@ func (c *Config) adminSaveEPGMappings(ctx *gin.Context) {
 	}
 	var payload struct {
 		Mappings map[string]string `json:"mappings"`
+		Sources  map[string]string `json:"sources"`
 	}
 	if err := ctx.ShouldBindJSON(&payload); err != nil {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": "Invalid payload: " + err.Error()})
 		return
 	}
 	c.epgEnricher.SaveCustomMappings(payload.Mappings)
+	if payload.Sources != nil {
+		c.epgEnricher.SaveCustomMappingSources(payload.Sources)
+	}
 	if c.xmltvCache != nil {
 		c.xmltvCache.Clear()
+	}
+	if c.metadataCache != nil {
+		c.metadataCache.Clear()
 	}
 	ctx.JSON(http.StatusOK, gin.H{
 		"status":   "success",
 		"mappings": c.epgEnricher.GetCustomMappings(),
+		"sources":  c.epgEnricher.GetCustomMappingSources(),
+		"updated":  c.epgEnricher.GetCustomMappingUpdated(),
 	})
 }
 

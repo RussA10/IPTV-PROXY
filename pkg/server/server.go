@@ -712,9 +712,7 @@ func (c *Config) EnsureLiveStreamMetadataLoaded() {
 		categoryGroup := categoryGroups[fmt.Sprint(stream.CategoryID)]
 		epgID := stream.EPGChannelID
 		if c.epgEnricher != nil {
-			if matched := c.epgEnricher.ResolveChannelEPGIDForGroup(rawID, stream.Name, epgID, categoryGroup); matched != "" {
-				epgID = matched
-			}
+			epgID = c.epgEnricher.ResolveChannelEPGIDForGroup(rawID, stream.Name, epgID, categoryGroup)
 		}
 		batch[rawID] = StreamRoutingTarget{
 			ProviderIndex: 0,
