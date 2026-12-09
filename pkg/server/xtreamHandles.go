@@ -189,9 +189,7 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 					epgID := stream.EPGChannelID
 					epgGroup := epgGroupFromCategoryName(category.Name)
 					if c.epgEnricher != nil {
-						if matched := c.epgEnricher.ResolveChannelEPGIDForGroup(fmt.Sprint(stream.ID), stream.Name, epgID, epgGroup); matched != "" {
-							epgID = matched
-						}
+						epgID = c.epgEnricher.ResolveChannelEPGIDForGroup(fmt.Sprint(stream.ID), stream.Name, epgID, epgGroup)
 					}
 					if epgID != "" {
 						track.Tags = append(track.Tags, m3u.Tag{Name: "tvg-id", Value: epgID})
@@ -848,10 +846,8 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 						categoryGroup = existing.CategoryGroup
 					}
 					if streamType == "live" && c.epgEnricher != nil {
-						if matched := c.epgEnricher.ResolveChannelEPGIDForGroup(rawID, chanName, epgID, categoryGroup); matched != "" {
-							epgID = matched
-							item["epg_channel_id"] = matched
-						}
+						epgID = c.epgEnricher.ResolveChannelEPGIDForGroup(rawID, chanName, epgID, categoryGroup)
+						item["epg_channel_id"] = epgID
 					}
 
 					batchTargets[virtualID] = StreamRoutingTarget{
@@ -898,10 +894,8 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 								categoryGroup = existing.CategoryGroup
 							}
 							if streamType == "live" && c.epgEnricher != nil {
-								if matched := c.epgEnricher.ResolveChannelEPGIDForGroup(rawID, chanName, epgID, categoryGroup); matched != "" {
-									epgID = matched
-									item["epg_channel_id"] = matched
-								}
+								epgID = c.epgEnricher.ResolveChannelEPGIDForGroup(rawID, chanName, epgID, categoryGroup)
+								item["epg_channel_id"] = epgID
 							}
 							singleBatch[rawID] = StreamRoutingTarget{
 								ProviderIndex: 0,
@@ -975,10 +969,8 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 							categoryGroup = existing.CategoryGroup
 						}
 						if streamType == "live" && c.epgEnricher != nil {
-							if matched := c.epgEnricher.ResolveChannelEPGIDForGroup(rawID, chanName, epgID, categoryGroup); matched != "" {
-								epgID = matched
-								item["epg_channel_id"] = matched
-							}
+							epgID = c.epgEnricher.ResolveChannelEPGIDForGroup(rawID, chanName, epgID, categoryGroup)
+							item["epg_channel_id"] = epgID
 						}
 
 						batchTargets[virtualID] = StreamRoutingTarget{
@@ -1094,18 +1086,20 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 				chanName = meta.Name
 				epgID = meta.EPGChannelID
 			}
+			epgID = c.epgEnricher.ResolveChannelEPGID(streamID, chanName, epgID)
+			sourceID := c.epgEnricher.GetCustomMappingSource(streamID, chanName)
 
 			if respBytes, errM := json.Marshal(resp); errM == nil && len(respBytes) > 0 {
 				var epgData map[string]interface{}
 				if errJson := json.Unmarshal(respBytes, &epgData); errJson == nil {
 					rawListings, _ := epgData["epg_listings"].([]interface{})
-					enriched := c.epgEnricher.EnrichXtreamEPGListings(chanName, epgID, rawListings)
+					enriched := c.epgEnricher.EnrichXtreamEPGListings(chanName, epgID, rawListings, sourceID)
 					epgData["epg_listings"] = enriched
 					resp = epgData
 				} else {
 					var rawArr []interface{}
 					if errArr := json.Unmarshal(respBytes, &rawArr); errArr == nil {
-						enriched := c.epgEnricher.EnrichXtreamEPGListings(chanName, epgID, rawArr)
+						enriched := c.epgEnricher.EnrichXtreamEPGListings(chanName, epgID, rawArr, sourceID)
 						resp = enriched
 					}
 				}

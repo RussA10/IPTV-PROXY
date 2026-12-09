@@ -1140,6 +1140,131 @@
             flex-wrap: wrap;
         }
 
+        .epg-match-search-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: var(--space-4);
+        }
+        .epg-match-results {
+            margin-top: 8px;
+            max-height: 280px;
+            overflow: auto;
+            border: 1px solid var(--border-divider);
+            border-radius: var(--radius-md);
+            background: var(--bg-inset);
+        }
+        .epg-match-option {
+            width: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            text-align: left;
+            padding: 10px 12px;
+            border: 0;
+            border-bottom: 1px solid var(--border-divider);
+            border-radius: 0;
+            background: transparent;
+            color: var(--text-primary);
+        }
+        .epg-match-option:last-child { border-bottom: 0; }
+        .epg-match-option:hover, .epg-match-option.selected { background: var(--bg-elevated); }
+        .epg-match-option small { display: block; color: var(--text-secondary); margin-top: 2px; }
+        .epg-match-selected {
+            margin-top: var(--space-4);
+            padding: var(--space-4);
+            border: 1px solid var(--border-divider);
+            border-radius: var(--radius-md);
+            background: var(--bg-elevated);
+        }
+        .epg-match-pair { display: grid; grid-template-columns: 1fr auto 1fr; gap: var(--space-3); align-items: center; }
+        .epg-match-pair > div { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+        .epg-match-pair strong { overflow-wrap: anywhere; }
+        .epg-match-pair code, .epg-match-provenance { font-size: var(--text-xs); color: var(--text-secondary); overflow-wrap: anywhere; }
+        .epg-match-arrow { color: var(--color-primary); font-size: 20px; }
+        .epg-current-program { margin-top: var(--space-3); padding: var(--space-3); border-radius: var(--radius-sm); background: var(--bg-inset); min-height: 48px; }
+        .epg-match-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-3); }
+        .epg-guide-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); margin-top: var(--space-4); }
+        .epg-guide-pane, .epg-guide-after { min-width: 0; padding: var(--space-3); border: 1px solid var(--border-divider); border-radius: var(--radius-sm); background: var(--bg-inset); }
+        .epg-guide-pane h4, .epg-guide-after h4 { margin: 0 0 4px; font-size: var(--text-label); color: var(--text-primary); }
+        .epg-guide-rows { margin-top: var(--space-2); }
+        .epg-guide-row { display: grid; grid-template-columns: minmax(84px, auto) 1fr; gap: var(--space-2); padding: 7px 0; border-bottom: 1px solid var(--border-divider); }
+        .epg-guide-row:last-child { border-bottom: 0; }
+        .epg-guide-time { color: var(--color-primary); font-size: var(--text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .epg-guide-title { color: var(--text-primary); overflow-wrap: anywhere; }
+        .epg-guide-source { grid-column: 1 / -1; font-size: var(--text-xs); color: var(--text-secondary); overflow-wrap: anywhere; }
+        .epg-guide-placeholder { display: inline-flex; margin: 4px 0; }
+        .epg-guide-after { margin-top: var(--space-3); }
+        .epg-option-now { display: block; color: var(--color-primary-text); margin-top: 3px; }
+        .epg-option-source { display: block; color: var(--text-secondary); margin-top: 3px; font-family: ui-monospace, Consolas, monospace; font-size: var(--text-xs); }
+        .epg-tv-guide { margin: 0 0 var(--space-5); border: 1px solid var(--border-divider); border-radius: var(--radius-md); overflow: hidden; background: var(--bg-elevated); }
+        .epg-tv-guide-toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border-divider); flex-wrap: wrap; }
+        .epg-tv-guide-toolbar h4 { margin: 0; font-size: var(--text-card-title); }
+        .epg-tv-guide-search { width: min(360px, 100%); }
+        .epg-tv-guide-layout { display: grid; grid-template-columns: 235px minmax(0, 1fr); min-height: 560px; }
+        .epg-tv-guide-nav { padding: var(--space-3); border-right: 1px solid var(--border-divider); background: var(--bg-inset); overflow-y: auto; max-height: 720px; }
+        .epg-tv-nav-title { margin: var(--space-3) 0 var(--space-2); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: .06em; color: var(--text-secondary); }
+        .epg-tv-nav-list { display: grid; gap: 3px; }
+        .epg-tv-nav-button { width: 100%; text-align: left; padding: 8px 10px; border: 0; border-radius: var(--radius-sm); color: var(--text-primary); background: transparent; overflow-wrap: anywhere; }
+        .epg-tv-nav-button:hover, .epg-tv-nav-button.selected { background: var(--bg-elevated); color: var(--color-primary); }
+        .epg-tv-nav-button small { color: var(--text-secondary); margin-left: 5px; }
+        .epg-tv-country-item { display: grid; gap: 2px; }
+        .epg-tv-country-button { font-weight: 700; }
+        .epg-tv-country-button::before { content: '▸'; display: inline-block; width: 16px; color: var(--text-secondary); }
+        .epg-tv-country-button[aria-expanded="true"]::before { content: '▾'; }
+        .epg-tv-country-sections { display: grid; gap: 2px; padding-left: 16px; border-left: 1px solid var(--border-divider); margin-left: 12px; }
+        .epg-tv-section-button { font-size: var(--text-sm); }
+        .epg-tv-guide-main { min-width: 0; }
+        .epg-tv-preview { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(240px, .9fr); gap: var(--space-4); padding: var(--space-4); border-bottom: 1px solid var(--border-divider); }
+        .epg-tv-preview video { width: 100%; aspect-ratio: 16 / 9; display: block; background: #050708; border-radius: var(--radius-sm); object-fit: contain; }
+        .epg-tv-preview-empty { width: 100%; aspect-ratio: 16 / 9; display: grid; place-items: center; color: var(--text-secondary); background: #050708; border-radius: var(--radius-sm); text-align: center; padding: var(--space-4); }
+        .epg-tv-program-info { min-width: 0; align-self: center; }
+        .epg-tv-program-info h4 { margin: 5px 0; font-size: var(--text-card-title); overflow-wrap: anywhere; }
+        .epg-tv-program-info p { color: var(--text-secondary); margin: 8px 0 0; white-space: pre-line; overflow-wrap: anywhere; }
+        .epg-tv-program-meta { font-size: var(--text-xs); color: var(--text-secondary); }
+        .epg-tv-guide-timebar { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: 10px; align-items: center; padding: 9px 12px; background: var(--bg-inset); color: var(--text-secondary); font-size: var(--text-xs); }
+        .epg-tv-timebar-info { display: grid; gap: 4px; min-width: 0; }
+        .epg-tv-timebar-info strong { color: var(--text-primary); }
+        .epg-tv-timebar-info span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .epg-tv-time-scale { position: relative; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); min-width: 0; height: 28px; align-items: end; }
+        .epg-tv-time-tick { height: 100%; display: flex; align-items: end; padding: 0 3px 3px; border-left: 1px solid var(--border-divider); white-space: nowrap; overflow: hidden; font-variant-numeric: tabular-nums; }
+        .epg-tv-time-tick:last-of-type { border-right: 1px solid var(--border-divider); }
+        .epg-tv-now-marker { position: absolute; z-index: 2; top: 0; bottom: 0; border-left: 2px solid var(--color-primary); pointer-events: none; }
+        .epg-tv-now-marker span { position: absolute; top: -1px; left: 2px; padding: 1px 4px; border-radius: 3px; color: var(--bg-inset); background: var(--color-primary); font-weight: 700; white-space: nowrap; }
+        .epg-tv-channel-list { max-height: 470px; overflow: auto; }
+        .epg-tv-channel-row { width: 100%; display: grid; grid-template-columns: 34px 36px minmax(150px, 220px) minmax(0, 1fr); gap: 10px; align-items: center; min-height: 66px; padding: 7px 12px; border: 0; border-bottom: 1px solid var(--border-divider); border-radius: 0; color: var(--text-primary); background: transparent; text-align: left; }
+        .epg-tv-channel-row:hover, .epg-tv-channel-row.selected { background: var(--bg-elevated); }
+        .epg-tv-channel-number { color: var(--text-secondary); font-variant-numeric: tabular-nums; text-align: right; }
+        .epg-tv-channel-logo { width: 34px; height: 34px; object-fit: contain; border-radius: 4px; background: rgba(0,0,0,.16); }
+        .epg-tv-channel-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .epg-tv-timeline { position: relative; height: 52px; min-width: 0; overflow: hidden; border-left: 1px solid var(--border-divider); border-right: 1px solid var(--border-divider); background: rgba(0,0,0,.06); }
+        .epg-tv-program-block { position: absolute; top: 0; bottom: 0; min-width: 0; padding: 6px 7px; background: var(--bg-inset); overflow: hidden; border-right: 1px solid var(--border-divider); }
+        .epg-tv-program-block.epg-tv-program-empty { left: 0; width: 100%; }
+        .epg-tv-program-block.epg-tv-program-empty.no-epg { background: #f7dce4; color: #542b37; }
+        .epg-tv-program-block.epg-tv-program-empty.no-epg small { color: #704553; }
+        .epg-tv-program-block.epg-tv-program-empty.loading-epg { background: #fff0c9; color: #57431b; }
+        .epg-tv-program-block.epg-tv-program-empty.loading-epg small { color: #755d2d; }
+        .epg-tv-program-block strong, .epg-tv-program-block small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+        .epg-tv-program-block small { color: var(--text-secondary); margin-top: 3px; }
+        .epg-tv-program-block .epg-tv-source-file { margin-top: 2px; font-size: 9px; opacity: .8; }
+        .epg-tv-program-block.current { box-shadow: inset 2px 0 var(--color-primary); }
+        .epg-tv-row-now-marker { position: absolute; z-index: 1; top: 0; bottom: 0; border-left: 1px solid var(--color-primary); opacity: .8; pointer-events: none; }
+        .epg-tv-empty { padding: 24px; text-align: center; color: var(--text-secondary); }
+        @media (max-width: 760px) {
+            .epg-match-search-grid { grid-template-columns: 1fr; }
+            .epg-match-pair { grid-template-columns: 1fr; }
+            .epg-match-arrow { transform: rotate(90deg); justify-self: center; }
+            .epg-guide-comparison { grid-template-columns: 1fr; }
+            .epg-tv-guide-layout { grid-template-columns: 1fr; }
+            .epg-tv-guide-nav { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); max-height: 230px; border-right: 0; border-bottom: 1px solid var(--border-divider); }
+            .epg-tv-nav-title { grid-column: 1 / -1; margin-top: 0; }
+            .epg-tv-preview { grid-template-columns: 1fr; }
+            .epg-tv-guide-timebar { grid-template-columns: minmax(140px, 190px) minmax(280px, 1fr); }
+            .epg-tv-channel-list { overflow-x: auto; }
+            .epg-tv-channel-row { min-width: 680px; grid-template-columns: 25px 32px minmax(110px, 180px) minmax(300px, 1fr); gap: 6px; padding: 6px; }
+            .epg-tv-timeline { min-width: 300px; }
+        }
+
         /* Custom Neumorphic Checkbox */
         input[type="checkbox"].neu-checkbox,
         input[type="checkbox"].category-subgroup-select,
@@ -1474,6 +1599,21 @@
             font-weight: 600;
             text-transform: uppercase;
             letter-spacing: 0.05em;
+        }
+
+        #epgSourcesTable { table-layout: fixed; }
+        #epgSourcesTable th, #epgSourcesTable td { white-space: nowrap; }
+        #epgSourcesTable th:nth-child(1) { width: 7%; }
+        #epgSourcesTable th:nth-child(2) { width: 24%; }
+        #epgSourcesTable th:nth-child(3) { width: 40%; }
+        #epgSourcesTable th:nth-child(4) { width: 13%; }
+        #epgSourcesTable th:nth-child(5) { width: 10%; }
+        #epgSourcesTable th:nth-child(6) { width: 106px; }
+        #epgSourcesTable td:nth-child(2) strong { white-space: nowrap; }
+        #epgSourcesTable td:nth-child(2) strong span { font-weight: 400; color: var(--text-secondary); }
+        #epgSourcesTable td:nth-child(3) code { white-space: nowrap; font-size: 11px; }
+        @media (max-width: 980px) {
+            #epgSourcesTable { min-width: 1050px; }
         }
 
         .url-list-table tbody tr {
@@ -2808,15 +2948,15 @@
             </div>
 
             <div class="table-responsive" style="margin-bottom: var(--space-4);">
-                <table class="url-list-table">
+                <table class="url-list-table" id="epgSourcesTable">
                     <thead>
                         <tr>
-                            <th style="width:48px;">Active</th>
-                            <th>Source Name</th>
-                            <th>XMLTV URL (.xml / .xml.gz)</th>
-                            <th>Indexed Content</th>
-                            <th>Last Updated</th>
-                            <th style="text-align:right;">Action</th>
+                            <th style="width:58px;">Active</th>
+                            <th style="width:24%;">Source Name</th>
+                            <th style="width:40%;">XMLTV URL (.xml / .xml.gz)</th>
+                            <th style="width:130px;">Indexed Content</th>
+                            <th style="width:145px;">Last Updated</th>
+                            <th style="width:104px; text-align:center;">Action</th>
                         </tr>
                     </thead>
                     <tbody id="epgSourcesTableBody">
@@ -2833,6 +2973,96 @@
                     <span>Add Source</span>
                 </button>
             </form>
+        </div>
+
+        <!-- EPG Match Review & Live Validation -->
+        <div class="neu-card" style="margin-top:var(--space-5);" id="epgMatchReview">
+            <div class="section-header" style="margin-bottom:var(--space-4);">
+                <div>
+                    <h3 class="section-title" style="font-size:var(--text-card-title);">
+                        <i data-icon="git-compare-arrows" data-size="18" class="icon-accent"></i>
+                        <span>EPG Match Review &amp; Live Check</span>
+                    </h3>
+                    <p class="subtitle" style="max-width:780px;">Search a provider channel and an XMLTV channel, compare the current programme and inspect the live stream before saving the match.</p>
+                </div>
+                <div class="section-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="loadEPGMatchReview()" id="btnLoadEPGMatchReview">
+                        <i data-icon="refresh-cw" data-size="14"></i><span>Reload channels</span>
+                    </button>
+                </div>
+            </div>
+            <div id="epgMatchReviewStatus" class="help-text" style="margin-bottom:var(--space-3);">Loading provider channels and XMLTV catalogue…</div>
+            <div class="epg-tv-guide" id="epgProviderTVGuide">
+                <div class="epg-tv-guide-toolbar">
+                    <div><h4>Provider TV Guide</h4><span class="help-text">Browse by country and section; selecting a channel starts its muted preview.</span></div>
+                    <input id="epgGuideSearch" class="form-control epg-tv-guide-search" type="search" placeholder="Search channel number, name, ID or category…" oninput="queueEPGProviderTVGuideRender()" autocomplete="off">
+                </div>
+                <div class="epg-tv-guide-layout">
+                    <aside class="epg-tv-guide-nav">
+                        <div><div class="epg-tv-nav-title">Countries &amp; sections</div><div id="epgGuideCountries" class="epg-tv-nav-list"></div></div>
+                    </aside>
+                    <div class="epg-tv-guide-main">
+                        <div class="epg-tv-preview">
+                            <div id="epgGuidePreviewWrap"><div class="epg-tv-preview-empty">Choose a section and channel to start the preview.</div></div>
+                            <div class="epg-tv-program-info" id="epgGuideProgramInfo"><span class="help-text">Live preview is muted so it can start automatically.</span><h4>Select a channel</h4><p>The current programme title and description will appear here.</p></div>
+                        </div>
+                        <div class="epg-tv-guide-timebar">
+                            <div class="epg-tv-timebar-info"><strong id="epgGuideDateTime">Current local time</strong><span id="epgGuideSectionLabel">Select a country and section</span></div>
+                            <div id="epgGuideTimeScale" class="epg-tv-time-scale" aria-label="Three-hour programme timeline"></div>
+                        </div>
+                        <div id="epgGuideChannelRows" class="epg-tv-channel-list"><div class="epg-tv-empty">Loading provider channels…</div></div>
+                    </div>
+                </div>
+            </div>
+            <div class="epg-match-search-grid">
+                <div>
+                    <label class="form-label" for="epgProviderSearch">1. Provider channel</label>
+                    <input id="epgProviderSearch" class="form-control" type="search" placeholder="Search channel name…" oninput="renderEPGMatchReview()" autocomplete="off">
+                    <div class="epg-match-results" id="epgProviderResults" role="listbox" aria-label="Provider channels"></div>
+                </div>
+                <div>
+                    <label class="form-label" for="epgCatalogSearch">2. XMLTV channel</label>
+                    <input id="epgCatalogSearch" class="form-control" type="search" placeholder="Search XMLTV name or ID…" oninput="renderEPGMatchReview()" autocomplete="off">
+                    <select id="epgRegionFilter" class="form-control" style="margin-top:8px;" onchange="renderEPGMatchReview()" aria-label="Filter XMLTV sources by region">
+                        <option value="all">All regions and XMLTV sources</option>
+                        <option value="CA">CA · Canada</option>
+                        <option value="US">US · United States</option>
+                        <option value="FR">FR · France</option>
+                        <option value="UK">UK · United Kingdom</option>
+                        <option value="Other">Other sources</option>
+                    </select>
+                    <div class="epg-match-results" id="epgCatalogResults" role="listbox" aria-label="XMLTV channels"></div>
+                </div>
+            </div>
+            <div class="epg-match-selected" id="epgMatchSelected" aria-live="polite">
+                <div class="epg-match-pair">
+                    <div><span class="help-text">Provider channel · country/category</span><strong id="epgSelectedProvider">Select a provider channel</strong><code id="epgSelectedProviderId"></code></div>
+                    <span class="epg-match-arrow">→</span>
+                    <div><span class="help-text">XMLTV · now</span><strong id="epgSelectedXMLTV">Select an XMLTV channel</strong><code id="epgSelectedXMLTVId"></code></div>
+                </div>
+                <div class="epg-guide-comparison">
+                    <section class="epg-guide-pane">
+                        <h4>Guide currently served by the server</h4>
+                        <div class="help-text">Before changing this channel's association</div>
+                        <div id="epgServerGuideBefore" class="epg-guide-rows"><span class="help-text">Select a provider channel to load its current guide.</span></div>
+                    </section>
+                    <section class="epg-guide-pane">
+                        <h4 id="epgSelectedGuideHeading">Selected XMLTV guide</h4>
+                        <div class="help-text">Current time and next programmes · no full descriptions</div>
+                        <div id="epgCurrentProgram" class="epg-guide-rows"><span class="help-text">Select an XMLTV channel to see the schedule and its source file.</span></div>
+                    </section>
+                </div>
+                <section class="epg-guide-after" id="epgServerGuideAfterWrap" hidden>
+                    <h4>Guide served after association</h4>
+                    <div id="epgServerGuideAfter" class="epg-guide-rows"><span class="help-text">The server's guide will refresh here after the association is saved.</span></div>
+                </section>
+                <div class="epg-match-actions">
+                    <button type="button" class="btn" onclick="saveEPGMatchReviewAssociation()" id="btnSaveEPGMatchReview" disabled><i data-icon="link" data-size="14"></i><span>Associate channels</span></button>
+                    <button type="button" class="btn btn-secondary" onclick="removeEPGMatchReviewAssociation()" id="btnRemoveEPGMatchReview" disabled><i data-icon="unlink" data-size="14"></i><span>Remove current match</span></button>
+                    <button type="button" class="btn btn-secondary" onclick="inspectEPGMatchReviewStream()" id="btnInspectEPGMatchReview" disabled><i data-icon="play" data-size="14"></i><span>Inspect live stream</span></button>
+                </div>
+                <div class="help-text" style="margin-top:var(--space-2);">Country/region comes from the provider category when available. Live inspection lets you visually check the channel and compare it with XMLTV.</div>
+            </div>
         </div>
     </div>
 
@@ -4060,6 +4290,26 @@
         providers: [],
         users: [],
         streams: [],
+        epgCatalog: [],
+        epgLiveStreams: [],
+        epgCustomMappings: {},
+        epgCustomMappingSources: {},
+        epgCustomMappingUpdated: {},
+        epgSourceOptions: [],
+        epgCompareSelectedStream: null,
+        epgCompareSelectedChannel: null,
+        epgMatchReviewLoaded: false,
+        epgCompareGuideBeforeID: '',
+        epgGuideSelectedCountry: '',
+        epgGuideSelectedCategory: '',
+        epgGuideExpandedCountry: '',
+        epgGuideSelectionRestored: false,
+        epgGuideSchedules: {},
+        epgGuideWindowStart: 0,
+        epgGuideSchedulePending: new Set(),
+        epgGuideSchedulePromises: {},
+        epgGuideFetchGeneration: 0,
+        epgGuidePlayer: null,
         defaultUser: '',
         live: [], vod: [], series: [],
         filters: { allowed_live_categories: [], allowed_vod_categories: [], allowed_series_categories: [] },
@@ -4075,6 +4325,7 @@
 
     function switchTab(type) {
         state.currentTab = type;
+        if (type !== 'live' && typeof stopEPGGuidePreview === 'function') stopEPGGuidePreview();
         document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
         document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
 
@@ -4109,6 +4360,7 @@
             startLogsAutoRefresh();
         } else if (type === 'live') {
             loadEPGSources();
+            if (!state.epgMatchReviewLoaded) loadEPGMatchReview();
             stopLogsAutoRefresh();
         } else {
             stopLogsAutoRefresh();
@@ -4363,7 +4615,7 @@
             const prov = state.providers[idx];
             return total + (prov.backup_urls || []).filter(url => cleanUrl(String(url)) && cleanUrl(String(url)) !== cleanUrl(prov.xtream_base_url || '')).length;
         }, 0);
-        document.getElementById('provBadge').innerText = totalBackups;
+        document.getElementById('provBadge').innerText = (state.providers || []).length;
         const providerCount = (state.providers || []).length;
         document.getElementById('failoverPoolCount').innerText = `${providerCount} Provider${providerCount === 1 ? '' : 's'}`;
         document.getElementById('backupProviderSections').innerHTML = groups.length
@@ -4890,6 +5142,38 @@
         return (groupName || 'GENERAL').replace(/[^a-zA-Z0-9_-]/g, '_');
     }
 
+    function normalizeMovieLanguageGroup(group, categoryTitle) {
+        let tag = String(group || '').trim().toUpperCase().replace(/[_]+/g, ' ');
+        let title = String(categoryTitle || '').trim().toUpperCase().replace(/\u00a0/g, ' ');
+        // Provider movie categories are commonly named "VOD | FR - …";
+        // the useful language tag is therefore in the title after the VOD prefix.
+        if (['VOD', 'MOVIES', 'MOVIE', 'GENERAL'].includes(tag)) {
+            const match = title.match(/^(MULTI[\s-]*LANG(?:UAGE)?|EN|ENG|ENGLISH|FR|FRE|FRENCH|DE|GER|GERMAN|IT|ITA|ITALIAN|ALB|ALBANIAN|SC|SCO|SCOTTISH|AR|ARABIC|IN|INDIAN|ADULT|XXX)(?=\s|[-|:]|$)/i);
+            tag = match ? match[1].toUpperCase().replace(/[\s-]+/g, ' ') : '';
+        }
+        const aliases = {
+            'MULTI LANG': 'Multi-Lang', 'MULTI-LANG': 'Multi-Lang', MULTILANG: 'Multi-Lang', 'MULTI LANGUAGE': 'Multi-Lang', MULTILINGUAL: 'Multi-Lang',
+            EN: 'EN', ENG: 'EN', ENGLISH: 'EN', FR: 'FR', FRE: 'FR', FRENCH: 'FR', DE: 'DE', GER: 'DE', GERMAN: 'DE',
+            IT: 'IT', ITA: 'IT', ITALIAN: 'IT', ALB: 'ALB', ALBANIAN: 'ALB', SC: 'SC', SCO: 'SC', SCOTTISH: 'SC',
+            AR: 'AR', ARABIC: 'AR', IN: 'IN', INDIAN: 'IN', ADULT: 'Adult', XXX: 'Adult'
+        };
+        return aliases[tag] || 'Other';
+    }
+
+    function normalizeSeriesLanguageGroup(group, categoryTitle) {
+        let tag = String(group || '').trim().toUpperCase();
+        const title = String(categoryTitle || '').trim().toUpperCase().replace(/\u00a0/g, ' ');
+        if (/^CA\s*[-|:]\s*(?:QU[ÉE]B[ÉE]COIS|FRENCH CANADIAN)/i.test(title)) return 'FR';
+        if (['SRS', 'SERIES', 'GENERAL'].includes(tag)) {
+            const match = title.match(/^(MULTI[\s-]*LANG(?:UAGE)?|FR|FRE|FRENCH|EN|ENG|ENGLISH)(?=\s|[-|:]|$)/i);
+            tag = match ? match[1].toUpperCase().replace(/[\s-]+/g, ' ') : '';
+        }
+        if (/^MULTI[\s-]*LANG/.test(tag)) return 'Multi-Lang';
+        if (['FR', 'FRE', 'FRENCH'].includes(tag)) return 'FR';
+        if (['EN', 'ENG', 'ENGLISH'].includes(tag)) return 'EN';
+        return 'Other';
+    }
+
     let hasUnsavedCategoryFilters = false;
 
     function markCategoryDirty(isDirty) {
@@ -4959,6 +5243,7 @@
             renderList('live');
             renderList('vod');
             renderList('series');
+            renderEPGProviderTVGuide();
             markCategoryDirty(false);
         } catch (e) {
             document.getElementById('providerAlertMsg').innerText = 'Error loading categories: ' + e.message;
@@ -5015,6 +5300,8 @@
         const groupsMap = {};
         items.forEach((item, index) => {
             const parsed = extractCategoryGroup(item.category_name);
+            if (type === 'vod') parsed.group = normalizeMovieLanguageGroup(parsed.group, parsed.cleanTitle);
+            if (type === 'series') parsed.group = normalizeSeriesLanguageGroup(parsed.group, parsed.cleanTitle);
             const checked = isSelected(type, item.category_name);
             if (!groupsMap[parsed.group]) {
                 groupsMap[parsed.group] = [];
@@ -5229,6 +5516,7 @@
             if (cleanGroupId) updateGroupRatioBadge(type, cleanGroupId);
             updateCategoryCountBadge(type);
             markCategoryDirty(true);
+            if (type === 'live') queueEPGProviderTVGuideRender();
         }
     }
 
@@ -5250,6 +5538,7 @@
         }
         updateCategoryCountBadge(type);
         markCategoryDirty(true);
+        if (type === 'live') queueEPGProviderTVGuideRender();
     }
 
     function filterByGroup(type, groupName) {
@@ -5301,6 +5590,7 @@
         updateGroupRatioBadge(type, cleanGroupId);
         updateCategoryCountBadge(type);
         markCategoryDirty(true);
+        if (type === 'live') queueEPGProviderTVGuideRender();
 
         const groupHeader = document.querySelector(`#groupSec_${type}_${cleanGroupId} .group-header-name`);
         const gName = groupHeader ? groupHeader.innerText : cleanGroupId;
@@ -5349,6 +5639,7 @@
         updateGroupRatioBadge(type, cleanGroupId);
         updateCategoryCountBadge(type);
         markCategoryDirty(true);
+        if (type === 'live') queueEPGProviderTVGuideRender();
         showToast(`${check ? 'Selected all' : 'Cleared all'} ${checkboxes.length} FR categories`, check ? 'success' : 'info');
     }
 
@@ -5472,6 +5763,7 @@
 
         updateCategoryCountBadge(type);
         markCategoryDirty(true);
+        if (type === 'live') queueEPGProviderTVGuideRender();
     }
 
     async function saveFilters() {
@@ -5506,6 +5798,8 @@
             updateCategoryCountBadge('live');
             updateCategoryCountBadge('vod');
             updateCategoryCountBadge('series');
+            renderEPGProviderTVGuide();
+            saveEPGGuideSelection();
         } catch (e) {
             showToast('Error saving filters: ' + e.message, 'error');
         } finally {
@@ -7616,7 +7910,7 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
 
         tbody.innerHTML = sources.map(s => {
             const countInfo = (s.channel_count > 0 || s.program_count > 0)
-                ? `<span class="url-pill online">${s.channel_count} channels / ${s.program_count} progs</span>`
+                ? `<span class="url-pill online">${s.channel_count} channels</span>`
                 : (s.last_error ? `<span class="url-pill offline" title="${escapeHtml(s.last_error)}">Error</span>` : `<span class="url-pill">Indexing...</span>`);
 
             let lastUp = '-';
@@ -7630,11 +7924,12 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
                     <td>
                         <input type="checkbox" class="epg-source-cb" ${s.enabled ? 'checked' : ''} onchange="toggleEPGSource('${escapeJs(s.id)}', this.checked)">
                     </td>
-                    <td><strong style="color:var(--text-primary);">${escapeHtml(s.name)}</strong></td>
+                    <td><strong style="color:var(--text-primary);">${escapeHtml(s.name).replace(/(\s*\([^)]*\))$/, '<span>$1</span>')}</strong></td>
                     <td><code style="word-break:break-all;">${escapeHtml(s.url)}</code></td>
                     <td>${countInfo}</td>
                     <td><span style="color:var(--text-secondary);">${escapeHtml(lastUp)}</span></td>
-                    <td style="text-align:right;">
+                    <td style="text-align:center; white-space:nowrap;">
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="refreshEPGSource('${escapeJs(s.id)}', this)" title="Refresh this XMLTV source only" aria-label="Refresh ${escapeHtml(s.name)}">${icon('refresh-cw', 14)}</button>
                         <button type="button" class="btn btn-danger btn-sm" onclick="deleteEPGSource('${escapeJs(s.id)}')" title="Delete EPG Source">${icon('trash-2', 14)}</button>
                     </td>
                 </tr>
@@ -7705,6 +8000,35 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         }
     }
 
+    async function refreshEPGSource(id, button) {
+        if (button) { button.disabled = true; button.title = 'Refreshing this XMLTV source…'; }
+        try {
+            const response = await fetch(`/admin/api/epg-sources/${encodeURIComponent(id)}/refresh`, { method: 'POST' });
+            if (!response.ok) throw new Error(`Refresh failed (${response.status})`);
+            const badge = el('epgRefreshBadge');
+            if (badge) { badge.textContent = 'Updating source…'; badge.style.display = 'inline-flex'; }
+            let attempts = 0;
+            const poller = setInterval(async () => {
+                attempts++;
+                try {
+                    const result = await fetch('/admin/api/epg-sources');
+                    const data = await result.json();
+                    state.epgSources = data.sources || [];
+                    renderEPGSourcesTable();
+                    if (!data.is_refreshing || attempts >= 120) {
+                        clearInterval(poller);
+                        if (badge) badge.style.display = 'none';
+                    }
+                } catch (_) {
+                    if (attempts >= 120) clearInterval(poller);
+                }
+            }, 2000);
+        } catch (error) {
+            console.error('Error refreshing XMLTV source:', error);
+            if (button) button.disabled = false;
+        }
+    }
+
     async function refreshEPGSources() {
         const btn = el('btnRefreshEPG');
         const badge = el('epgRefreshBadge');
@@ -7725,6 +8049,752 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
             console.error('Error refreshing EPG sources:', e);
             if (btn) btn.disabled = false;
         }
+    }
+
+    function getEPGCompareStreamID(stream) {
+        return String(stream.stream_id || stream.streamId || stream.id || '');
+    }
+
+    function getEPGCompareCategory(stream) {
+        const categoryID = String(stream.category_id || stream.categoryId || '');
+        const category = (state.live || []).find(item => String(item.id) === categoryID);
+        const supplied = category ? String(category.name || '') : String(stream.category_name || stream.category || '');
+        if (supplied) return supplied;
+        const name = String(stream.name || '');
+        const regionMatch = name.match(/^\s*(CAFR|CA|US|FR|UK)(?:[-_\s])/i);
+        if (!regionMatch) return '';
+        const code = regionMatch[1].toUpperCase();
+        const labels = { CA: 'CA · Canada (from channel label)', CAFR: 'CA/FR · Canada & France (from channel label)', US: 'US · United States (from channel label)', FR: 'FR · France (from channel label)', UK: 'UK · United Kingdom (from channel label)' };
+        return labels[code] || code;
+    }
+
+    function getEPGGuideCategoryName(stream) {
+        const id = String(stream.category_id || stream.categoryId || '');
+        const category = (state.live || []).find(item => String(item.category_id ?? item.id) === id);
+        return category ? String(category.category_name || category.name || '') : String(stream.category_name || stream.category || '');
+    }
+
+    function getEPGGuideCountryCode(value) {
+        const token = String(value || '').trim().toUpperCase().replace(/[0-9]+$/g, '').trim();
+        const aliases = {
+            CH: ['CH', 'CHE', 'SWISS', 'SWITZERLAND', 'SCHWEIZ', 'SUISSE'], ESP: ['ESP', 'ES', 'ESPAÑA', 'ESPANA', 'SPAIN'],
+            UK: ['UK', 'GB', 'GBR', 'ENGLAND', 'UNITED KINGDOM', 'BRITAIN'], USA: ['US', 'USA', 'UNITED STATES', 'UNITED STATES OF AMERICA'],
+            CA: ['CA', 'CAN', 'CANADA'], FR: ['FR', 'FRA', 'FRANCE'], DE: ['DE', 'GER', 'GERMANY', 'DEUTSCHLAND'],
+            IT: ['IT', 'ITA', 'ITALY', 'ITALIA'], PT: ['PT', 'POR', 'PORTUGAL'], MX: ['MX', 'MEX', 'MEXICO', 'MÉXICO'],
+            AU: ['AU', 'AUS', 'AUSTRALIA'], NL: ['NL', 'NLD', 'NETHERLANDS', 'HOLLAND'], BE: ['BE', 'BEL', 'BELGIUM', 'BELGIQUE'],
+            IE: ['IE', 'IRL', 'IRELAND'], BR: ['BR', 'BRA', 'BRAZIL', 'BRASIL'], GR: ['GR', 'GRC', 'GREECE'], CY: ['CY', 'CYP', 'CYPRUS'],
+            MT: ['MT', 'MLT', 'MALTA'], PL: ['PL', 'POL', 'POLAND'], RO: ['RO', 'ROU', 'ROMANIA'], DK: ['DK', 'DNK', 'DENMARK'],
+            NO: ['NO', 'NOR', 'NORWAY'], SE: ['SE', 'SWE', 'SWEDEN'], FI: ['FI', 'FIN', 'FINLAND'], IS: ['IS', 'ISL', 'ICELAND'],
+            AL: ['AL', 'ALB', 'ALBANIA'], HR: ['HR', 'HRV', 'CROATIA', 'HRVATSKA'], RS: ['RS', 'SRB', 'SERBIA', 'SRBIJA'],
+            MK: ['MK', 'MKD', 'MACEDONIA'], ME: ['ME', 'MNE', 'MONTENEGRO'], SI: ['SI', 'SVN', 'SLOVENIA', 'SLOVENIJA'],
+            BG: ['BG', 'BGR', 'BULGARIA'], HU: ['HU', 'HUN', 'HUNGARY'], AZ: ['AZ', 'AZE', 'AZERBAIJAN'], EE: ['EE', 'EST', 'ESTONIA'],
+            LV: ['LV', 'LVA', 'LATVIA'], SK: ['SK', 'SVK', 'SLOVAKIA'], CZ: ['CZ', 'CZE', 'CZECH REPUBLIC'], RU: ['RU', 'RUS', 'RUSSIA'],
+            UA: ['UA', 'UKR', 'UKRAINE'], LT: ['LT', 'LTU', 'LITHUANIA'], GE: ['GE', 'GEO', 'GEORGIA'], TR: ['TR', 'TUR', 'TURKEY', 'TURKISH'],
+            IN: ['IN', 'IND', 'INDIA'], PK: ['PK', 'PAK', 'PAKISTAN'], MY: ['MY', 'MYS', 'MALAYSIA'], VN: ['VN', 'VNM', 'VIETNAM'],
+            ID: ['ID', 'IDN', 'INDONESIA'], SG: ['SG', 'SGP', 'SINGAPORE'], TH: ['TH', 'THA', 'THAILAND'], PH: ['PH', 'PHL', 'PHILIPPINES'],
+            NZ: ['NZ', 'NZL', 'NEW ZEALAND'], ZA: ['ZA', 'ZAF', 'SOUTH AFRICA'], NG: ['NG', 'NGA', 'NIGERIA'], SN: ['SN', 'SEN', 'SENEGAL'],
+            MA: ['MA', 'MAR', 'MOROCCO'], DZ: ['DZ', 'DZA', 'ALGERIA'], TN: ['TN', 'TUN', 'TUNISIA'], EG: ['EG', 'EGY', 'EGYPT'],
+            AE: ['AE', 'UAE', 'UNITED ARAB EMIRATES'], SA: ['SA', 'SAU', 'SAUDI', 'SAUDI ARABIA'], QA: ['QA', 'QAT', 'QATAR'],
+            AR: ['ARG', 'ARGENTINA'], BO: ['BOL', 'BOLIVIA'], CL: ['CL', 'CHL', 'CHILE'], CO: ['CO', 'COL', 'COLOMBIA'],
+            PE: ['PE', 'PER', 'PERU'], UY: ['UY', 'URY', 'URUGUAY'], EC: ['EC', 'ECU', 'ECUADOR']
+        };
+        for (const [code, values] of Object.entries(aliases)) if (values.includes(token)) return code;
+        return '';
+    }
+
+    function getEPGGuideCountry(categoryName, channelName = '') {
+        for (const source of [categoryName, channelName]) {
+            const tokens = String(source || '').replace(/^\[[^\]]+\]\s*/, '').split(/[|:/–—-]+/).map(token => token.trim()).filter(Boolean);
+            for (const token of tokens) {
+                const country = getEPGGuideCountryCode(token);
+                if (country) return country;
+            }
+        }
+        return 'Other';
+    }
+
+    function getEPGGuideSectionLabel(name) {
+        const parts = String(name || '').split('|').map(part => part.trim()).filter(Boolean);
+        while (parts.length > 1 && ['EU', 'AM', 'AR', 'AS', 'AF', 'VIP'].includes(parts[0].toUpperCase())) parts.shift();
+        if (parts.length > 1 && getEPGGuideCountryCode(parts[0])) parts.shift();
+        return parts.join(' | ') || String(name || 'Other');
+    }
+
+    function getEPGGuideCategories() {
+        return (state.live || []).map((category, index) => ({
+            id: String(category.category_id ?? category.id ?? ''),
+            name: String(category.category_name || category.name || ''),
+            enabled: (() => {
+                const checkbox = el(`live-${index}`);
+                return checkbox ? checkbox.checked : isSelected('live', String(category.category_name || category.name || ''));
+            })()
+        })).filter(category => category.id && category.name && category.enabled);
+    }
+
+    function renderEPGProviderTVGuide() {
+        const countryList = el('epgGuideCountries');
+        const rows = el('epgGuideChannelRows');
+        if (!countryList || !rows) return;
+        if (!(state.epgLiveStreams || []).length) {
+            rows.innerHTML = '<div class="epg-tv-empty">Loading selected Playlist Group channels…</div>';
+            return;
+        }
+        const categories = getEPGGuideCategories();
+        if (!state.epgGuideSelectionRestored) {
+            let hasSavedSelection = false;
+            try {
+                const savedValue = localStorage.getItem('epgGuideSelection');
+                if (savedValue) {
+                    const saved = JSON.parse(savedValue);
+                    hasSavedSelection = true;
+                    if (saved.country) state.epgGuideSelectedCountry = saved.country;
+                    if (saved.category) state.epgGuideSelectedCategory = saved.category;
+                    state.epgGuideExpandedCountry = saved.expandedCountry || '';
+                }
+            } catch (_) {}
+            state.epgGuideSelectionRestored = hasSavedSelection;
+        }
+        const enabledCategoryIDs = new Set(categories.map(category => category.id));
+        const enabledStreams = (state.epgLiveStreams || []).filter(stream => enabledCategoryIDs.has(String(stream.category_id || stream.categoryId || '')));
+        const countryByCategory = new Map(categories.map(category => {
+            const sample = enabledStreams.find(stream => String(stream.category_id || stream.categoryId || '') === category.id);
+            return [category.id, getEPGGuideCountry(category.name, String(sample?.name || ''))];
+        }));
+        const countryCounts = {};
+        for (const stream of enabledStreams) {
+            const categoryName = getEPGGuideCategoryName(stream);
+            const country = getEPGGuideCountry(categoryName, String(stream.name || ''));
+            countryCounts[country] = (countryCounts[country] || 0) + 1;
+        }
+        const countries = [...new Set(countryByCategory.values())].filter(country => countryCounts[country] > 0).sort((a, b) => a === 'Other' ? 1 : b === 'Other' ? -1 : a.localeCompare(b));
+        if (!state.epgGuideSelectedCountry || !countries.includes(state.epgGuideSelectedCountry)) {
+            state.epgGuideSelectedCountry = countries.reduce((best, country) => !best || countryCounts[country] > countryCounts[best] ? country : best, '') || 'Other';
+        }
+        let countryCategories = categories.filter(category => countryByCategory.get(category.id) === state.epgGuideSelectedCountry);
+        if (state.epgGuideSelectedCategory !== '*' && (!state.epgGuideSelectedCategory || !countryCategories.some(category => category.id === state.epgGuideSelectedCategory))) {
+            state.epgGuideSelectedCategory = countryCategories.reduce((best, category) => {
+                const count = enabledStreams.filter(stream => String(stream.category_id || stream.categoryId || '') === category.id).length;
+                const bestCount = best ? enabledStreams.filter(stream => String(stream.category_id || stream.categoryId || '') === best.id).length : -1;
+                return count > bestCount ? category : best;
+            }, null)?.id || countryCategories[0]?.id || '';
+        }
+        if (!state.epgGuideSelectionRestored) {
+            state.epgGuideExpandedCountry = state.epgGuideSelectedCountry;
+            state.epgGuideSelectionRestored = true;
+        }
+        if (state.epgGuideExpandedCountry && !countries.includes(state.epgGuideExpandedCountry)) state.epgGuideExpandedCountry = state.epgGuideSelectedCountry;
+        countryList.innerHTML = countries.map(country => {
+            const countrySectionCategories = categories.filter(category => countryByCategory.get(category.id) === country);
+            const expanded = country === state.epgGuideExpandedCountry;
+            const sectionButtons = countrySectionCategories.map(category => {
+                const count = enabledStreams.filter(stream => String(stream.category_id || stream.categoryId || '') === category.id).length;
+                const selected = country === state.epgGuideSelectedCountry && category.id === state.epgGuideSelectedCategory;
+                return `<button type="button" class="epg-tv-nav-button epg-tv-section-button ${selected ? 'selected' : ''}" data-guide-category="${escapeHtml(category.id)}">${escapeHtml(getEPGGuideSectionLabel(category.name))}<small>${count}</small></button>`;
+            }).join('');
+            return `<div class="epg-tv-country-item"><button type="button" class="epg-tv-nav-button epg-tv-country-button ${country === state.epgGuideSelectedCountry && state.epgGuideSelectedCategory === '*' ? 'selected' : ''}" data-guide-country="${escapeHtml(country)}" aria-expanded="${expanded}">${escapeHtml(country)}<small>${countryCounts[country] || 0}</small></button>${expanded ? `<div class="epg-tv-country-sections">${sectionButtons}</div>` : ''}</div>`;
+        }).join('') || '<span class="help-text">No selected Playlist Groups have channels in the guide.</span>';
+        countryList.querySelectorAll('[data-guide-country]').forEach(button => button.addEventListener('click', () => {
+            const country = button.dataset.guideCountry;
+            if (state.epgGuideExpandedCountry === country) {
+                state.epgGuideExpandedCountry = '';
+            } else {
+                state.epgGuideSelectedCountry = country;
+                state.epgGuideExpandedCountry = country;
+                state.epgGuideSelectedCategory = '*';
+            }
+            saveEPGGuideSelection();
+            renderEPGProviderTVGuide();
+        }));
+        countryList.querySelectorAll('[data-guide-category]').forEach(button => button.addEventListener('click', () => {
+            state.epgGuideSelectedCategory = button.dataset.guideCategory;
+            state.epgGuideExpandedCountry = state.epgGuideSelectedCountry;
+            saveEPGGuideSelection();
+            renderEPGProviderTVGuide();
+        }));
+
+        const query = (el('epgGuideSearch')?.value || '').trim().toLowerCase();
+        let channels = enabledStreams.filter(stream => {
+            const categoryName = getEPGGuideCategoryName(stream);
+            const country = getEPGGuideCountry(categoryName, String(stream.name || ''));
+            if (query) return `${stream.num || ''} ${stream.name || ''} ${getEPGCompareStreamID(stream)} ${stream.epg_channel_id || ''} ${categoryName} ${country}`.toLowerCase().includes(query);
+            return country === state.epgGuideSelectedCountry && (state.epgGuideSelectedCategory === '*' || String(stream.category_id || stream.categoryId || '') === state.epgGuideSelectedCategory);
+        });
+        channels.sort((a, b) => {
+            const numA = Number(a.num || a.stream_id || a.id || 0);
+            const numB = Number(b.num || b.stream_id || b.id || 0);
+            return numA - numB || String(a.name || '').localeCompare(String(b.name || ''));
+        });
+        el('epgGuideDateTime').textContent = new Date().toLocaleString([], {weekday:'short', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'});
+        renderEPGGuideTimeScale();
+        el('epgGuideSectionLabel').textContent = query ? `Search results · ${channels.length} selected-group channels` : `${state.epgGuideSelectedCountry} · ${state.epgGuideSelectedCategory === '*' ? 'All selected sections' : getEPGGuideSectionLabel(countryCategories.find(category => category.id === state.epgGuideSelectedCategory)?.name || '')}`;
+        if (!channels.length) {
+            rows.innerHTML = '<div class="epg-tv-empty">No channels found. Try another country, section, channel number or name.</div>';
+            return;
+        }
+        const visibleChannels = channels;
+        rows.innerHTML = visibleChannels.map((stream, index) => {
+            const id = getEPGCompareStreamID(stream);
+            const schedule = state.epgGuideSchedules[id] || [];
+            const selected = state.epgCompareSelectedStream && getEPGCompareStreamID(state.epgCompareSelectedStream) === id;
+            const logo = stream.stream_icon || stream.streamIcon || stream.icon || '';
+            const timeline = renderEPGGuideTimeline(schedule);
+            const updatedAt = state.epgCustomMappingUpdated?.[id];
+            const updatedLabel = updatedAt ? new Date(updatedAt).toLocaleDateString() : '';
+            return `<button type="button" class="epg-tv-channel-row ${selected ? 'selected' : ''}" data-guide-stream="${escapeHtml(id)}"><span class="epg-tv-channel-number">${escapeHtml(stream.num || String(index + 1))}</span>${logo ? `<img class="epg-tv-channel-logo" src="${escapeHtml(logo)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : '<span class="epg-tv-channel-logo" aria-hidden="true"></span>'}<strong class="epg-tv-channel-name" title="${escapeHtml(stream.name || '')}">${escapeHtml(stream.name || `Channel ${id}`)}${updatedLabel ? `<small style="display:block;font-size:10px;font-weight:400;color:var(--text-secondary);">ADMIN UPDATED · ${escapeHtml(updatedLabel)}</small>` : ''}</strong><div class="epg-tv-timeline">${timeline}</div></button>`;
+        }).join('');
+        rows.querySelectorAll('[data-guide-stream]').forEach(button => button.addEventListener('click', () => {
+            const stream = visibleChannels.find(item => getEPGCompareStreamID(item) === button.dataset.guideStream);
+            if (stream) selectEPGGuideChannel(stream);
+        }));
+        loadEPGGuideSchedules(visibleChannels);
+    }
+
+    function getEPGGuideWindowStart(timestamp = Date.now()) {
+        const date = new Date(timestamp);
+        date.setMinutes(0, 0, 0);
+        return date.getTime();
+    }
+
+    function renderEPGGuideTimeScale() {
+        const scale = el('epgGuideTimeScale');
+        if (!scale) return;
+        if (!state.epgGuideWindowStart) state.epgGuideWindowStart = getEPGGuideWindowStart();
+        const windowMs = 3 * 60 * 60 * 1000;
+        const now = Date.now();
+        const nowPct = Math.max(0, Math.min(100, ((now - state.epgGuideWindowStart) / windowMs) * 100));
+        const ticks = Array.from({length:7}, (_, index) => {
+            const time = new Date(state.epgGuideWindowStart + index * 30 * 60 * 1000).toISOString();
+            return `<span class="epg-tv-time-tick">${formatEPGTime(time)}</span>`;
+        }).join('');
+        scale.innerHTML = `${ticks}<div class="epg-tv-now-marker" style="left:${nowPct}%"><span>NOW ${formatEPGTime(new Date(now).toISOString())}</span></div>`;
+    }
+
+    function renderEPGGuideTimeline(schedule) {
+        if (!state.epgGuideWindowStart) state.epgGuideWindowStart = getEPGGuideWindowStart();
+        const windowStart = state.epgGuideWindowStart;
+        const windowEnd = windowStart + 3 * 60 * 60 * 1000;
+        const now = Date.now();
+        const nowPct = Math.max(0, Math.min(100, ((now - windowStart) / (windowEnd - windowStart)) * 100));
+        const programmes = (schedule || []).filter(program => {
+            const start = new Date(program.start).getTime(), end = new Date(program.end).getTime();
+            return Number.isFinite(start) && Number.isFinite(end) && end > windowStart && start < windowEnd;
+        });
+        if (!programmes.length) {
+            const loading = !!schedule?._updating || !schedule?._loadedAt;
+            const title = loading ? 'UPDATING XMLTV GUIDE…' : 'NO XMLTV INFORMATION';
+            const subtitle = loading ? 'Loading current and upcoming programmes' : 'No programme found in this 3-hour window';
+            return `<div class="epg-tv-timeline"><div class="epg-tv-program-block epg-tv-program-empty ${loading ? 'loading-epg' : 'no-epg'}"><strong>${title}</strong><small>${subtitle}</small></div><div class="epg-tv-row-now-marker" style="left:${nowPct}%"></div></div>`;
+        }
+        const blocks = programmes.map(program => {
+            const start = new Date(program.start).getTime(), end = new Date(program.end).getTime();
+            const left = Math.max(0, (start - windowStart) / (windowEnd - windowStart) * 100);
+            const right = Math.min(100, (end - windowStart) / (windowEnd - windowStart) * 100);
+            const width = Math.max(0, right - left);
+            const isCurrent = start <= now && now < end;
+            const sourceFile = program.source_file || '';
+            const tooltip = `${program.title || 'NO INFORMATION'} · ${formatEPGTime(program.start)}–${formatEPGTime(program.end)}${program.source_url ? ` · ${program.source_url}` : ''}`;
+            return `<div class="epg-tv-program-block ${isCurrent ? 'current' : ''}" style="left:${left}%;width:${width}%" title="${escapeHtml(tooltip)}"><strong>${escapeHtml(program.title || 'NO INFORMATION')}</strong><small>${formatEPGTime(program.start)}–${formatEPGTime(program.end)}</small>${sourceFile ? `<small class="epg-tv-source-file">${escapeHtml(sourceFile)}</small>` : ''}</div>`;
+        }).join('');
+        return `<div class="epg-tv-timeline">${blocks}<div class="epg-tv-row-now-marker" style="left:${nowPct}%"></div></div>`;
+    }
+
+    function saveEPGGuideSelection() {
+        try {
+            localStorage.setItem('epgGuideSelection', JSON.stringify({
+                country: state.epgGuideSelectedCountry || '',
+                category: state.epgGuideSelectedCategory || '',
+                expandedCountry: state.epgGuideExpandedCountry || ''
+            }));
+        } catch (_) {}
+    }
+
+    let epgGuideSearchTimer = null;
+    function queueEPGProviderTVGuideRender() {
+        if (epgGuideSearchTimer) clearTimeout(epgGuideSearchTimer);
+        epgGuideSearchTimer = setTimeout(renderEPGProviderTVGuide, 220);
+    }
+
+    function normalizeEPGGuideMatch(value) {
+        return String(value || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+            .replace(/^\s*(?:\[?\s*)?(?:ca\/fr|cafr|canada|ca|us|usa|fr|uk|gb)\s*(?:\]?\s*)?(?:[-|:]\s*)/i, '')
+            .replace(/\b(?:hd|fhd|uhd|hevc|h\.?265|4k|1080p|720p|50fps|60fps)\b/gi, '')
+            .replace(/\.(?:ca2|us2|fr|uk|gb)$/i, '')
+            .replace(/[^a-z0-9]+/g, '');
+    }
+
+    function getEPGGuideSourceOption(stream) {
+        const streamID = getEPGCompareStreamID(stream);
+        const mappedID = getEPGCompareMapping(stream);
+        const preferredSource = state.epgCustomMappingSources?.[streamID] || state.epgCustomMappingSources?.[stream.name] || '';
+        const options = state.epgSourceOptions || [];
+        let matches = mappedID ? options.filter(option => String(option.id || '').toLowerCase() === String(mappedID).toLowerCase()) : [];
+        if (!matches.length) {
+            const normalized = normalizeEPGGuideMatch(stream.name);
+            if (normalized.length >= 4) {
+                matches = options.filter(option => [option.id, ...(option.display_names || option.displayNames || [])]
+                    .some(value => normalizeEPGGuideMatch(value) === normalized));
+            }
+        }
+        if (!matches.length) {
+            const configuredSource = (state.epgSources || []).find(source => source.id === preferredSource);
+            return { epgID: mappedID, sourceID: preferredSource, sourceFile: getEPGGuideSourceFile(configuredSource?.url || '') };
+        }
+        const region = getEPGGuideCountry(getEPGGuideCategoryName(stream), String(stream.name || ''));
+        matches.sort((a, b) => {
+            const score = option => (option.source_id === preferredSource ? 100 : 0)
+                + (String(option.region || '').toUpperCase() === region ? 20 : 0)
+                + (option.current?.title ? 8 : 0)
+                + ((option.upcoming || []).length ? 2 : 0);
+            return score(b) - score(a);
+        });
+        const best = matches[0];
+        return {
+            epgID: best.id || mappedID,
+            sourceID: preferredSource || best.source_id || '',
+            sourceFile: getEPGGuideSourceFile(best.source_url || '')
+        };
+    }
+
+    function getEPGGuideSourceFile(sourceURL) {
+        try { return new URL(sourceURL, window.location.origin).pathname.split('/').pop() || ''; }
+        catch (_) { return String(sourceURL || '').split('/').pop() || ''; }
+    }
+
+    async function fetchEPGGuideSchedule(stream) {
+        const id = getEPGCompareStreamID(stream);
+        const windowStart = state.epgGuideWindowStart || getEPGGuideWindowStart();
+        const cached = state.epgGuideSchedules[id];
+        if (cached && cached._windowStart === windowStart && cached._loadedAt && Date.now() - cached._loadedAt < 180000) return cached;
+        const cacheKey = `${id}@${windowStart}`;
+        if (state.epgGuideSchedulePromises[cacheKey]) return state.epgGuideSchedulePromises[cacheKey];
+        const source = getEPGGuideSourceOption(stream);
+        const params = new URLSearchParams({ channel_name: String(stream.name || ''), from: String(Math.floor(windowStart / 1000)), hours: '3' });
+        if (source.epgID) params.set('epg_id', source.epgID);
+        if (source.sourceID) params.set('source_id', source.sourceID);
+        const request = (async () => {
+            const response = await fetch(`/admin/api/epg-programme?${params.toString()}`);
+            if (!response.ok) throw new Error(`XMLTV schedule unavailable (${response.status})`);
+            const data = await response.json();
+            const now = Date.now();
+            const programmes = (data.programmes || []).map(item => {
+                const start = item.start || '', end = item.end || '';
+                const startMS = new Date(start).getTime(), endMS = new Date(end).getTime();
+                const sourceURL = item.source_url || '';
+                return {
+                    title: decodeEPGText(item.title || ''), description: decodeEPGText(item.description || ''), start, end,
+                    source_name: item.source_name || '', source_url: sourceURL,
+                    source_file: getEPGGuideSourceFile(sourceURL) || source.sourceFile,
+                    is_current: Number.isFinite(startMS) && Number.isFinite(endMS) && startMS <= now && now < endMS
+                };
+            }).filter(item => item.title && !/^(no information|unknown|n\/a)$/i.test(item.title.trim()));
+            programmes._loadedAt = Date.now();
+            programmes._windowStart = windowStart;
+            programmes._sourceID = source.sourceID;
+            if (state.epgGuideWindowStart === windowStart) state.epgGuideSchedules[id] = programmes;
+            return programmes;
+        })();
+        state.epgGuideSchedulePromises[cacheKey] = request;
+        try { return await request; }
+        finally { delete state.epgGuideSchedulePromises[cacheKey]; }
+    }
+
+    async function loadEPGGuideSchedules(channels) {
+        state.epgGuideFetchGeneration++;
+        const windowStart = state.epgGuideWindowStart || getEPGGuideWindowStart();
+        // Paint a loading state immediately, then fetch every channel in the
+        // selected group without waiting for the user to open a row.
+        renderEPGProviderTVGuideRowsOnly();
+        const pending = channels.filter(stream => {
+            const id = getEPGCompareStreamID(stream), cached = state.epgGuideSchedules[id];
+            const cacheKey = `${id}@${windowStart}`;
+            if (cached && cached._windowStart === windowStart && cached._loadedAt && Date.now() - cached._loadedAt < 180000) return false;
+            if (state.epgGuideSchedulePending.has(cacheKey)) return false;
+            state.epgGuideSchedulePending.add(cacheKey);
+            return true;
+        });
+        let next = 0;
+        const worker = async () => {
+            while (next < pending.length) {
+                const stream = pending[next++];
+                const id = getEPGCompareStreamID(stream);
+                const cacheKey = `${id}@${windowStart}`;
+                try { await fetchEPGGuideSchedule(stream); }
+                catch (_) { const empty = []; empty._loadedAt = Date.now(); empty._windowStart = windowStart; empty._loadError = true; if (state.epgGuideWindowStart === windowStart) state.epgGuideSchedules[id] = empty; }
+                finally { state.epgGuideSchedulePending.delete(cacheKey); }
+                renderEPGProviderTVGuideRowsOnly();
+            }
+        };
+        await Promise.all(Array.from({length: Math.min(8, pending.length)}, worker));
+    }
+
+    function renderEPGProviderTVGuideRowsOnly() {
+        const rows = el('epgGuideChannelRows');
+        if (!rows) return;
+        rows.querySelectorAll('[data-guide-stream]').forEach(row => {
+            const id = row.dataset.guideStream;
+            const timeline = row.querySelector('.epg-tv-timeline');
+            const schedule = state.epgGuideSchedules[id] || [];
+            if (timeline) timeline.outerHTML = renderEPGGuideTimeline(schedule);
+            row.classList.toggle('selected', !!state.epgCompareSelectedStream && getEPGCompareStreamID(state.epgCompareSelectedStream) === id);
+        });
+    }
+
+    async function selectEPGGuideChannel(stream) {
+        state.epgCompareSelectedStream = stream;
+        const categoryName = getEPGGuideCategoryName(stream);
+        state.epgGuideSelectedCountry = getEPGGuideCountry(categoryName, String(stream.name || ''));
+        state.epgGuideSelectedCategory = String(stream.category_id || stream.categoryId || '');
+        state.epgGuideExpandedCountry = state.epgGuideSelectedCountry;
+        saveEPGGuideSelection();
+        if (el('epgGuideSearch')) el('epgGuideSearch').value = '';
+        const providerSearch = el('epgProviderSearch');
+        if (providerSearch) providerSearch.value = String(stream.name || '');
+        renderEPGProviderTVGuide();
+        renderEPGMatchReview();
+        loadEPGServerGuide(stream, 'epgServerGuideBefore');
+        playEPGGuidePreview(stream);
+        try {
+            const schedule = await fetchEPGGuideSchedule(stream);
+            if (state.epgCompareSelectedStream && getEPGCompareStreamID(state.epgCompareSelectedStream) === getEPGCompareStreamID(stream)) {
+                renderEPGGuideProgramInfo(stream, schedule);
+                renderEPGProviderTVGuideRowsOnly();
+            }
+        } catch (error) {
+            el('epgGuideProgramInfo').innerHTML = `<span class="help-text">${escapeHtml(error.message)}</span><h4>${escapeHtml(stream.name || 'Live channel')}</h4><p>Programme information is not available from the provider right now.</p>`;
+        }
+    }
+
+    function renderEPGGuideProgramInfo(stream, schedule) {
+        const selected = (schedule || []).find(program => program.is_current) || (schedule || [])[0];
+        const logo = stream.stream_icon || stream.streamIcon || stream.icon || '';
+        const channelInfo = `${getEPGGuideCountry(getEPGGuideCategoryName(stream), String(stream.name || ''))} · ${getEPGGuideSectionLabel(getEPGGuideCategoryName(stream)) || 'Provider channel'}${stream.num ? ` · #${stream.num}` : ''}`;
+        const sourceFile = selected?.source_file ? ` · XMLTV: ${selected.source_file}` : '';
+        el('epgGuideProgramInfo').innerHTML = `<div style="display:flex;align-items:center;gap:10px;">${logo ? `<img class="epg-tv-channel-logo" src="${escapeHtml(logo)}" alt="" onerror="this.style.visibility='hidden'">` : ''}<span class="epg-tv-program-meta">${escapeHtml(channelInfo)}</span></div><h4>${escapeHtml(selected?.title || 'NO XMLTV INFORMATION')}</h4><div class="epg-tv-program-meta">${selected ? `${formatEPGTime(selected.start)}–${formatEPGTime(selected.end)}` : 'No XMLTV programme in the current 3-hour window'} · Preview plays muted automatically${escapeHtml(sourceFile)}</div><p>${escapeHtml(selected?.description || 'No programme description is available.')}</p>`;
+    }
+
+    function stopEPGGuidePreview() {
+        if (state.epgGuidePlayer) { try { state.epgGuidePlayer.destroy(); } catch (_) {} state.epgGuidePlayer = null; }
+        const video = el('epgGuideVideo');
+        if (video) { video.pause(); video.removeAttribute('src'); video.load(); }
+    }
+
+    function playEPGGuidePreview(stream) {
+        const wrap = el('epgGuidePreviewWrap');
+        if (!stream || !wrap) return;
+        stopEPGGuidePreview();
+        const user = (state.users || []).find(item => item.enabled !== false) || (state.users || [])[0] || {};
+        const id = getEPGCompareStreamID(stream);
+        const path = `/live/${encodeURIComponent(user.username || 'admin')}/${encodeURIComponent(user.password || '')}/${encodeURIComponent(id)}.ts`;
+        const url = `${window.location.origin}${path}`;
+        wrap.innerHTML = '<video id="epgGuideVideo" autoplay muted playsinline controls></video>';
+        const video = el('epgGuideVideo');
+        video.muted = true;
+        video.autoplay = true;
+        if (window.mpegts && mpegts.isSupported()) {
+            try {
+                state.epgGuidePlayer = mpegts.createPlayer({type:'mse', isLive:true, url}, {enableWorker:true, enableStashBuffer:false, liveBufferLatencyChasing:true, liveBufferLatencyMaxLatency:2.5, liveBufferLatencyMinRemain:0.5});
+                state.epgGuidePlayer.attachMediaElement(video);
+                state.epgGuidePlayer.load();
+                state.epgGuidePlayer.play().catch(() => {});
+                state.epgGuidePlayer.on(mpegts.Events.ERROR, () => {
+                    if (state.epgGuidePlayer) { try { state.epgGuidePlayer.destroy(); } catch (_) {} state.epgGuidePlayer = null; }
+                    video.src = url;
+                    video.play().catch(() => {});
+                });
+            } catch (_) { video.src = url; video.play().catch(() => {}); }
+        } else { video.src = url; video.play().catch(() => {}); }
+    }
+
+    setInterval(() => {
+        const dateTime = el('epgGuideDateTime');
+        if (dateTime && el('epgProviderTVGuide')) {
+            dateTime.textContent = new Date().toLocaleString([], {weekday:'short', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'});
+            const currentWindow = getEPGGuideWindowStart();
+            if (state.epgGuideWindowStart && currentWindow !== state.epgGuideWindowStart) {
+                state.epgGuideWindowStart = currentWindow;
+                state.epgGuideSchedules = {};
+                renderEPGProviderTVGuide();
+            } else {
+                renderEPGGuideTimeScale();
+                renderEPGProviderTVGuideRowsOnly();
+            }
+        }
+    }, 60000);
+
+    function getEPGCompareMapping(stream) {
+        const streamID = getEPGCompareStreamID(stream);
+        const mappings = state.epgCustomMappings || {};
+        if (Object.prototype.hasOwnProperty.call(mappings, streamID)) return String(mappings[streamID] || '');
+        const name = String(stream.name || '');
+        if (Object.prototype.hasOwnProperty.call(mappings, name)) return String(mappings[name] || '');
+        return String(stream.epg_channel_id || '');
+    }
+
+    async function loadEPGMatchReview() {
+        const status = el('epgMatchReviewStatus');
+        const button = el('btnLoadEPGMatchReview');
+        if (button) button.disabled = true;
+        if (status) status.textContent = 'Loading provider channels and XMLTV catalogue…';
+        try {
+            const [catalogRes, mappingsRes, optionsRes] = await Promise.all([
+                fetch('/admin/api/epg-channels'), fetch('/admin/api/epg-mappings'), fetch('/admin/api/epg-channel-options')
+            ]);
+            if (!catalogRes.ok || !mappingsRes.ok || !optionsRes.ok) throw new Error('Could not load the XMLTV catalogue or saved matches');
+            const catalogData = await catalogRes.json();
+            const mappingsData = await mappingsRes.json();
+            state.epgCatalog = catalogData.channels || [];
+            state.epgCustomMappings = mappingsData.mappings || {};
+            state.epgCustomMappingSources = mappingsData.sources || {};
+            state.epgCustomMappingUpdated = mappingsData.updated || {};
+            state.epgSourceOptions = (await optionsRes.json()).channels || [];
+
+            const user = (state.users || []).find(item => item.enabled !== false) || (state.users || [])[0] || {};
+            const username = user.username || 'admin';
+            const password = user.password || '';
+            const streamsRes = await fetch(`/player_api.php?username=${encodeURIComponent(username)}&password=${encodeURIComponent(password)}&action=get_live_streams`);
+            if (!streamsRes.ok) throw new Error('Could not load live IPTV channels');
+            const streamsData = await streamsRes.json();
+            state.epgLiveStreams = Array.isArray(streamsData) ? streamsData : [];
+            if (state.epgSourceOptions.length && !state.epgCompareSelectedChannel) state.epgCompareSelectedChannel = state.epgSourceOptions[0];
+            renderEPGMatchReview();
+            renderEPGProviderTVGuide();
+            if (state.epgCompareSelectedStream) loadEPGServerGuide(state.epgCompareSelectedStream, 'epgServerGuideBefore');
+            state.epgMatchReviewLoaded = true;
+            if (!state.epgSourceOptions.length) {
+                if (status) status.textContent = `${state.epgLiveStreams.length} provider channels · waiting for the XMLTV index…`;
+                pollEPGMatchReviewIndex();
+            }
+            if (status) status.textContent = `${state.epgLiveStreams.length} provider channels · ${state.epgCatalog.length} XMLTV channels indexed`;
+        } catch (error) {
+            if (status) status.textContent = `Unable to load matching data: ${error.message}`;
+            console.error('Error loading EPG match review:', error);
+        } finally {
+            if (button) button.disabled = false;
+        }
+    }
+
+    function pollEPGMatchReviewIndex() {
+        if (epgReviewIndexPoller) return;
+        let attempts = 0;
+        epgReviewIndexPoller = setInterval(async () => {
+            attempts++;
+            try {
+                const sourcesResponse = await fetch('/admin/api/epg-sources');
+                const sourcesData = sourcesResponse.ok ? await sourcesResponse.json() : {};
+                if (sourcesData.is_refreshing) {
+                    if (attempts > 60) { clearInterval(epgReviewIndexPoller); epgReviewIndexPoller = null; }
+                    return;
+                }
+                const [catalogResponse, optionsResponse] = await Promise.all([fetch('/admin/api/epg-channels'), fetch('/admin/api/epg-channel-options')]);
+                if (!catalogResponse.ok || !optionsResponse.ok) throw new Error('XMLTV index is not ready');
+                const catalogData = await catalogResponse.json();
+                const optionsData = await optionsResponse.json();
+                state.epgCatalog = catalogData.channels || [];
+                state.epgSourceOptions = optionsData.channels || [];
+                if (!state.epgCompareSelectedChannel && state.epgSourceOptions.length) state.epgCompareSelectedChannel = state.epgSourceOptions[0];
+                if (state.epgSourceOptions.length) {
+                    renderEPGMatchReview();
+                    const status = el('epgMatchReviewStatus');
+                    if (status) status.textContent = `${state.epgLiveStreams.length} provider channels · ${state.epgCatalog.length} XMLTV channels indexed`;
+                    clearInterval(epgReviewIndexPoller);
+                    epgReviewIndexPoller = null;
+                } else if (attempts > 8) {
+                    const status = el('epgMatchReviewStatus');
+                    if (status) status.textContent = `${state.epgLiveStreams.length} provider channels · no XMLTV channels available yet`;
+                    clearInterval(epgReviewIndexPoller);
+                    epgReviewIndexPoller = null;
+                }
+            } catch (_) {
+                if (attempts > 8) { clearInterval(epgReviewIndexPoller); epgReviewIndexPoller = null; }
+            }
+        }, 2000);
+    }
+
+    function renderEPGMatchReview() {
+        const providerResults = el('epgProviderResults');
+        const catalogResults = el('epgCatalogResults');
+        if (!providerResults || !catalogResults) return;
+        const providerQuery = (el('epgProviderSearch')?.value || '').trim().toLowerCase();
+        const catalogQuery = (el('epgCatalogSearch')?.value || '').trim().toLowerCase();
+        const providerMatches = (state.epgLiveStreams || []).filter(stream => {
+            const region = getEPGCompareCategory(stream);
+            return `${stream.name || ''} ${getEPGCompareStreamID(stream)} ${region}`.toLowerCase().includes(providerQuery);
+        }).slice(0, 100);
+        const regionFilter = el('epgRegionFilter')?.value || 'all';
+        const catalogMatches = (state.epgSourceOptions || []).filter(channel => {
+            const text = [channel.id, ...(channel.display_names || []), channel.source_name, channel.source_url].join(' ').toLowerCase();
+            return text.includes(catalogQuery) && (regionFilter === 'all' || channel.region === regionFilter);
+        }).slice(0, 100);
+
+        providerResults.innerHTML = providerMatches.length ? providerMatches.map(stream => {
+            const id = getEPGCompareStreamID(stream);
+            const category = getEPGCompareCategory(stream);
+            const mappedID = getEPGCompareMapping(stream);
+            const selected = state.epgCompareSelectedStream && getEPGCompareStreamID(state.epgCompareSelectedStream) === id;
+            return `<button type="button" class="epg-match-option ${selected ? 'selected' : ''}" data-provider-id="${escapeHtml(id)}"><span><strong>${escapeHtml(stream.name || `Stream ${id}`)}</strong><small>${category ? `Group / region: ${escapeHtml(category)}` : 'Country/region not supplied by provider'} · ${mappedID ? `EPG: ${escapeHtml(mappedID)}` : 'No current match'}</small></span>${selected ? '<span class="url-pill online">Selected</span>' : ''}</button>`;
+        }).join('') : '<div class="empty-state" style="padding:14px;">No provider channels found.</div>';
+
+        catalogResults.innerHTML = catalogMatches.length ? catalogMatches.map(channel => {
+            const name = (channel.display_names && channel.display_names.length) ? channel.display_names[0] : channel.id;
+            const selected = state.epgCompareSelectedChannel && state.epgCompareSelectedChannel.id === channel.id && state.epgCompareSelectedChannel.source_id === channel.source_id;
+            const now = channel.current ? `${formatEPGTime(channel.current.start)}–${formatEPGTime(channel.current.end)} · ${channel.current.title}` : 'NO INFORMATION at current time';
+            const sourceFile = String(channel.source_url || '').split('/').pop() || channel.source_name || 'XMLTV source';
+            return `<button type="button" class="epg-match-option ${selected ? 'selected' : ''}" data-epg-id="${escapeHtml(channel.id)}" data-source-id="${escapeHtml(channel.source_id)}"><span><strong>${escapeHtml(name)} <span class="url-pill">${escapeHtml(channel.region || 'Other')}</span></strong><small><code>${escapeHtml(channel.id)}</code></small><small class="epg-option-now">${escapeHtml(now)}</small><small class="epg-option-source">${escapeHtml(sourceFile)}</small></span>${selected ? '<span class="url-pill online">Selected</span>' : ''}</button>`;
+        }).join('') : '<div class="empty-state" style="padding:14px;">No XMLTV channels found.</div>';
+
+        providerResults.querySelectorAll('[data-provider-id]').forEach(button => button.addEventListener('click', () => {
+            const stream = (state.epgLiveStreams || []).find(item => getEPGCompareStreamID(item) === button.dataset.providerId);
+            if (stream) selectEPGGuideChannel(stream);
+        }));
+        catalogResults.querySelectorAll('[data-epg-id]').forEach(button => button.addEventListener('click', () => {
+            state.epgCompareSelectedChannel = (state.epgSourceOptions || []).find(channel => channel.id === button.dataset.epgId && channel.source_id === button.dataset.sourceId) || null;
+            renderEPGMatchReview();
+        }));
+
+        const stream = state.epgCompareSelectedStream;
+        const channel = state.epgCompareSelectedChannel;
+        const streamID = stream ? getEPGCompareStreamID(stream) : '';
+        const category = stream ? getEPGCompareCategory(stream) : '';
+        const currentMapping = stream ? getEPGCompareMapping(stream) : '';
+        el('epgSelectedProvider').textContent = stream ? String(stream.name || `Stream ${streamID}`) : 'Select a provider channel';
+        el('epgSelectedProviderId').textContent = stream ? `${category ? `Group / region: ${category} · ` : 'Country/region not supplied · '}Stream ID ${streamID} · Current EPG: ${currentMapping || 'none'}` : '';
+        el('epgSelectedXMLTV').textContent = channel ? ((channel.display_names && channel.display_names[0]) || channel.id) : 'Select an XMLTV channel';
+        el('epgSelectedXMLTVId').textContent = channel ? channel.id : '';
+        el('btnSaveEPGMatchReview').disabled = !(stream && channel);
+        el('btnRemoveEPGMatchReview').disabled = !(stream && currentMapping);
+        el('btnInspectEPGMatchReview').disabled = !stream;
+        if (channel && `${channel.source_id}|${channel.id}` !== epgReviewProgrammeID) {
+            epgReviewProgrammeID = `${channel.source_id}|${channel.id}`;
+            renderEPGSelectedSourceGuide(channel);
+        } else if (!channel) {
+            epgReviewProgrammeID = '';
+            el('epgCurrentProgram').innerHTML = '<span class="help-text">Select an XMLTV channel to see the current programme and source file.</span>';
+        }
+    }
+
+    let epgReviewProgrammeID = '';
+    let epgReviewIndexPoller = null;
+    function formatEPGTime(value) {
+        const date = new Date(value);
+        return Number.isNaN(date.getTime()) ? '--:--' : date.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+    }
+    function renderEPGProgramRows(programmes, sourceLabel) {
+        if (!programmes || !programmes.length) return `<span class="url-pill offline epg-guide-placeholder">NO INFORMATION for the current time</span><div class="epg-guide-source">${escapeHtml(sourceLabel || '')}</div>`;
+        const hasCurrent = programmes.some(programme => programme.is_current);
+        const noCurrent = hasCurrent ? '' : '<span class="url-pill offline epg-guide-placeholder">NO INFORMATION for the current time</span>';
+        return noCurrent + programmes.map((programme, index) => `<div class="epg-guide-row"><span class="epg-guide-time">${programme.is_current ? 'CURRENT · ' : (index === 0 && !hasCurrent ? 'NEXT · ' : '')}${formatEPGTime(programme.start)}–${formatEPGTime(programme.end)}</span><strong class="epg-guide-title">${escapeHtml(programme.title || 'NO INFORMATION')}</strong></div>`).join('') + `<div class="epg-guide-source">${escapeHtml(sourceLabel || '')}</div>`;
+    }
+    function renderEPGSelectedSourceGuide(channel) {
+        const programmes = [];
+        if (channel.current) programmes.push({ ...channel.current, is_current: true });
+        programmes.push(...(channel.upcoming || []));
+        const name = channel.display_names?.[0] || channel.id;
+        const sourceFile = String(channel.source_url || '').split('/').pop() || channel.source_name || 'XMLTV source';
+        el('epgSelectedGuideHeading').textContent = `XMLTV guide · ${channel.region || 'Other'}`;
+        el('epgCurrentProgram').innerHTML = `<div class="help-text">${escapeHtml(name)} · ${escapeHtml(channel.id)}</div>${renderEPGProgramRows(programmes, `${channel.source_name || 'Source'} · ${sourceFile}`)}`;
+    }
+    function decodeEPGText(value) {
+        const raw = String(value || '');
+        try {
+            const bytes = Uint8Array.from(atob(raw), character => character.charCodeAt(0));
+            const decoded = new TextDecoder('utf-8', {fatal:true}).decode(bytes);
+            return /[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(decoded) ? raw : decoded;
+        } catch (_) { return raw; }
+    }
+    async function loadEPGServerGuide(stream, targetID) {
+        const target = el(targetID);
+        if (!target || !stream) return;
+        const streamID = getEPGCompareStreamID(stream);
+        target.innerHTML = '<span class="help-text">Loading the server guide…</span>';
+        const user = (state.users || []).find(item => item.enabled !== false) || (state.users || [])[0] || {};
+        try {
+            const url = `/player_api.php?username=${encodeURIComponent(user.username || 'admin')}&password=${encodeURIComponent(user.password || '')}&action=get_short_epg&stream_id=${encodeURIComponent(streamID)}&limit=5`;
+            const response = await fetch(url);
+            if (!response.ok) throw new Error('Could not read the server schedule');
+            const data = await response.json();
+            const items = Array.isArray(data) ? data : (data.epg_listings || data.listings || []);
+            const programmes = items.map(item => {
+                const title = decodeEPGText(item.title || '');
+                const start = item.start || item.start_time || (Number(item.start_timestamp) ? new Date(Number(item.start_timestamp) * 1000).toISOString() : '');
+                const end = item.end || item.stop || (Number(item.stop_timestamp) ? new Date(Number(item.stop_timestamp) * 1000).toISOString() : '');
+                const now = Date.now();
+                const startMS = new Date(start).getTime();
+                const endMS = new Date(end).getTime();
+                return { title, start, end, is_current: Number.isFinite(startMS) && Number.isFinite(endMS) && startMS <= now && now < endMS };
+            }).filter(item => item.title && !/^(no information|unknown|n\/a)$/i.test(item.title.trim()));
+            const source = items[0]?.source_name ? `${items[0].source_name} · ${items[0].source_url || ''}` : 'Programme currently served by provider/proxy';
+            target.innerHTML = renderEPGProgramRows(programmes, source);
+        } catch (error) {
+            target.innerHTML = `<span class="url-pill offline">${escapeHtml(error.message)}</span>`;
+        }
+    }
+
+    async function saveEPGMatchReviewMappings() {
+        const res = await fetch('/admin/api/epg-mappings', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mappings: state.epgCustomMappings || {}, sources: state.epgCustomMappingSources || {} })
+        });
+        if (!res.ok) throw new Error(await res.text());
+        const data = await res.json();
+        state.epgCustomMappings = data.mappings || state.epgCustomMappings;
+        state.epgCustomMappingSources = data.sources || state.epgCustomMappingSources;
+        state.epgCustomMappingUpdated = data.updated || state.epgCustomMappingUpdated;
+        const mappingModal = el('epgMappingModal');
+        if (mappingModal && mappingModal.style.display === 'flex') renderEPGMappingsTable();
+        renderEPGMatchReview();
+    }
+
+    async function saveEPGMatchReviewAssociation() {
+        const stream = state.epgCompareSelectedStream;
+        const channel = state.epgCompareSelectedChannel;
+        if (!stream || !channel) return;
+        const streamID = getEPGCompareStreamID(stream);
+        state.epgCustomMappings[streamID] = channel.id;
+        state.epgCustomMappingSources[streamID] = channel.source_id;
+        try {
+            await saveEPGMatchReviewMappings();
+            const guideWindow = state.epgGuideWindowStart || getEPGGuideWindowStart();
+            const updatingSchedule = [];
+            updatingSchedule._updating = true;
+            updatingSchedule._windowStart = guideWindow;
+            state.epgGuideSchedules[streamID] = updatingSchedule;
+            state.epgGuideSchedulePending.delete(`${streamID}@${guideWindow}`);
+            renderEPGProviderTVGuideRowsOnly();
+            const guideRow = el('epgGuideChannelRows')?.querySelector(`[data-guide-stream="${CSS.escape(streamID)}"]`);
+            if (guideRow) guideRow.scrollIntoView({ block: 'nearest' });
+            showToast('Association saved. Updating the XMLTV guide…', 'info');
+            const updatedSchedule = await fetchEPGGuideSchedule(stream);
+            renderEPGGuideProgramInfo(stream, updatedSchedule);
+            renderEPGProviderTVGuideRowsOnly();
+            el('epgServerGuideAfterWrap').hidden = false;
+            await loadEPGServerGuide(stream, 'epgServerGuideAfter');
+            showToast(`Associated ${stream.name || 'channel'} with ${channel.id}`, 'success');
+        } catch (error) {
+            showToast(`Failed to save EPG match: ${error.message}`, 'error');
+        }
+    }
+
+    async function removeEPGMatchReviewAssociation() {
+        const stream = state.epgCompareSelectedStream;
+        if (!stream) return;
+        const streamID = getEPGCompareStreamID(stream);
+        state.epgCustomMappings[streamID] = '';
+        delete state.epgCustomMappingSources[streamID];
+        try {
+            await saveEPGMatchReviewMappings();
+            el('epgServerGuideAfterWrap').hidden = false;
+            await loadEPGServerGuide(stream, 'epgServerGuideAfter');
+            showToast('EPG match removed. Automatic matching is disabled for this stream.', 'success');
+        } catch (error) {
+            showToast(`Failed to remove EPG match: ${error.message}`, 'error');
+        }
+    }
+
+    function inspectEPGMatchReviewStream() {
+        const stream = state.epgCompareSelectedStream;
+        if (!stream) return;
+        const user = (state.users || []).find(item => item.enabled !== false) || (state.users || [])[0] || {};
+        StreamInspector.inspectDirect(getEPGCompareStreamID(stream), user.username || 'admin', stream.name || 'Live channel');
     }
 
     state.epgCatalog = [];
@@ -7755,6 +8825,7 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
             if (mapRes.ok) {
                 const mapData = await mapRes.json();
                 state.epgCustomMappings = mapData.mappings || {};
+                state.epgCustomMappingSources = mapData.sources || {};
             }
 
             const defaultUser = (state.users && state.users.length > 0) ? state.users[0].username : 'admin';
@@ -7808,10 +8879,11 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
             const name = String(s.name || '');
             const autoEPG = String(s.epg_channel_id || '');
             const customOverride = state.epgCustomMappings[streamId] || state.epgCustomMappings[name] || '';
+            const hasDisabledAutoMatch = Object.prototype.hasOwnProperty.call(state.epgCustomMappings, streamId) && state.epgCustomMappings[streamId] === '';
 
             const statusBadge = customOverride
                 ? `<span class="url-pill active" title="Manual override active">VPS Override: ${escapeHtml(customOverride)}</span>`
-                : (autoEPG ? `<span class="url-pill online">${escapeHtml(autoEPG)}</span>` : `<span class="url-pill offline">No Match</span>`);
+                : (hasDisabledAutoMatch ? `<span class="url-pill offline">Auto-match disabled</span>` : (autoEPG ? `<span class="url-pill online">${escapeHtml(autoEPG)}</span>` : `<span class="url-pill offline">No Match</span>`));
 
             return `
                 <tr>
@@ -7823,11 +8895,11 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
                             <input type="text" list="epgCatalogDatalist" class="form-control epg-override-input"
                                 data-stream-id="${escapeHtml(streamId)}"
                                 data-channel-name="${escapeHtml(name)}"
-                                value="${escapeHtml(customOverride || (autoEPG ? autoEPG : ''))}"
+                                value="${escapeHtml(hasDisabledAutoMatch ? '' : (customOverride || (autoEPG ? autoEPG : '')))}"
                                 placeholder="e.g. RDS.ca or CBFTDT.ca"
                                 style="padding:7px 10px; font-size:var(--text-secondary); flex:1;"
                                 onchange="recordEPGMappingChange('${escapeJs(streamId)}', this.value)">
-                            ${customOverride ? `<button type="button" class="btn btn-danger btn-sm" title="Reset to auto-match" onclick="resetEPGOverride('${escapeJs(streamId)}')">${icon('x', 13)}</button>` : ''}
+                            ${(customOverride || hasDisabledAutoMatch) ? `<button type="button" class="btn btn-danger btn-sm" title="Reset to auto-match" onclick="resetEPGOverride('${escapeJs(streamId)}')">${icon('x', 13)}</button>` : ''}
                         </div>
                     </td>
                 </tr>
