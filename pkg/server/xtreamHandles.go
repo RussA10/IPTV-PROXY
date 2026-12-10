@@ -219,6 +219,7 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 						OriginalID:    origID,
 						StreamType:    "live",
 						Name:          stream.Name,
+						Icon:          stream.Icon,
 						EPGChannelID:  epgID,
 						CategoryGroup: epgGroup,
 					})
@@ -269,8 +270,11 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 
 					c.RegisterStreamTarget(virtualID, StreamRoutingTarget{
 						ProviderIndex: provIdx,
+						VirtualID:     virtualID,
 						OriginalID:    origID,
 						StreamType:    "movie",
+						Name:          vod.Name,
+						Icon:          vod.Icon,
 					})
 
 					track.URI = fmt.Sprintf("%s/movie/%s/%s/%s%s", prov.XtreamBaseURL, prov.XtreamUser, prov.XtreamPassword, virtualID, ext)
@@ -319,8 +323,12 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 
 					c.RegisterStreamTarget(virtualID, StreamRoutingTarget{
 						ProviderIndex: provIdx,
+						VirtualID:     virtualID,
 						OriginalID:    origID,
 						StreamType:    "series",
+						Name:          serie.Name,
+						SeriesName:    serie.Name,
+						Icon:          serie.Cover,
 					})
 
 					track.URI = fmt.Sprintf("%s/series/%s/%s/%s%s", prov.XtreamBaseURL, prov.XtreamUser, prov.XtreamPassword, virtualID, ext)
@@ -851,12 +859,19 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 						item["epg_channel_id"] = epgID
 					}
 
+					itemIcon := extractItemIcon(item)
+					seriesName := ""
+					if streamType == "series" {
+						seriesName = chanName
+					}
 					batchTargets[virtualID] = StreamRoutingTarget{
 						ProviderIndex: provIdx,
 						VirtualID:     virtualID,
 						OriginalID:    rawID,
 						StreamType:    streamType,
 						Name:          chanName,
+						Icon:          itemIcon,
+						SeriesName:    seriesName,
 						EPGChannelID:  epgID,
 						CategoryGroup: categoryGroup,
 					}
@@ -899,12 +914,19 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 								epgID = c.epgEnricher.ResolveChannelEPGIDForIDs(rawID, rawID, chanName, epgID, categoryGroup)
 								item["epg_channel_id"] = epgID
 							}
+							itemIcon := extractItemIcon(item)
+							seriesName := ""
+							if streamType == "series" {
+								seriesName = chanName
+							}
 							singleBatch[rawID] = StreamRoutingTarget{
 								ProviderIndex: 0,
 								VirtualID:     rawID,
 								OriginalID:    rawID,
 								StreamType:    streamType,
 								Name:          chanName,
+								Icon:          itemIcon,
+								SeriesName:    seriesName,
 								EPGChannelID:  epgID,
 								CategoryGroup: categoryGroup,
 							}
@@ -976,12 +998,19 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 							item["epg_channel_id"] = epgID
 						}
 
+						itemIcon := extractItemIcon(item)
+						seriesName := ""
+						if streamType == "series" {
+							seriesName = chanName
+						}
 						batchTargets[virtualID] = StreamRoutingTarget{
 							ProviderIndex: provIdx,
 							VirtualID:     virtualID,
 							OriginalID:    rawID,
 							StreamType:    streamType,
 							Name:          chanName,
+							Icon:          itemIcon,
+							SeriesName:    seriesName,
 							EPGChannelID:  epgID,
 							CategoryGroup: categoryGroup,
 						}
@@ -1012,6 +1041,17 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 		if err != nil {
 			return nil, httpcode, err
 		}
+		if movieName, movieIcon := extractVODInfoMetadata(resp); movieName != "" || movieIcon != "" {
+			provIdx := c.FindProviderIndex(targetProv)
+			c.RegisterStreamTarget(vodID, StreamRoutingTarget{
+				ProviderIndex: provIdx,
+				VirtualID:     vodID,
+				OriginalID:    origID,
+				StreamType:    "movie",
+				Name:          movieName,
+				Icon:          movieIcon,
+			})
+		}
 
 	case "get_series_info":
 		seriesID := ""
@@ -1037,18 +1077,67 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 		b, _ := json.Marshal(resp)
 		var seriesData map[string]interface{}
 		if errU := json.Unmarshal(b, &seriesData); errU == nil {
+			seriesName := ""
+			seriesCover := ""
+			if infoMap, ok := seriesData["info"].(map[string]interface{}); ok {
+				if n, ok := infoMap["name"]; ok && n != nil {
+					seriesName = strings.TrimSpace(fmt.Sprint(n))
+				}
+				seriesCover = extractItemIcon(infoMap)
+			}
+			if existingSeries, ok := c.LookupStreamMetadataByType("series", seriesID); ok {
+				if seriesName == "" {
+					seriesName = existingSeries.Name
+				}
+				if seriesCover == "" {
+					seriesCover = existingSeries.Icon
+				}
+			}
 			if episodes, ok := seriesData["episodes"].(map[string]interface{}); ok {
 				batchTargets := make(map[string]StreamRoutingTarget)
-				for _, epList := range episodes {
+				for seasonKey, epList := range episodes {
 					if epSlice, ok := epList.([]interface{}); ok {
 						for _, epRaw := range epSlice {
 							if epMap, ok := epRaw.(map[string]interface{}); ok {
 								if epIDVal, exists := epMap["id"]; exists {
 									epIDStr := fmt.Sprint(epIDVal)
+									epTitle := ""
+									if t, ok := epMap["title"]; ok && t != nil {
+										epTitle = strings.TrimSpace(fmt.Sprint(t))
+									}
+									seasonStr := seasonKey
+									if sVal, ok := epMap["season"]; ok && sVal != nil && strings.TrimSpace(fmt.Sprint(sVal)) != "" {
+										seasonStr = fmt.Sprint(sVal)
+									}
+									epNumStr := ""
+									if eVal, ok := epMap["episode_num"]; ok && eVal != nil {
+										epNumStr = fmt.Sprint(eVal)
+									}
+									epCover := seriesCover
+									if epInfo, ok := epMap["info"].(map[string]interface{}); ok {
+										if epTitle == "" {
+											if n, ok := epInfo["name"]; ok && n != nil {
+												epTitle = strings.TrimSpace(fmt.Sprint(n))
+											}
+										}
+										if epCover == "" {
+											epCover = extractItemIcon(epInfo)
+										}
+									}
+									epLabel := formatSeriesEpisodeLabel(seriesName, epTitle, seasonStr, epNumStr)
+									displayName := seriesName
+									if displayName == "" {
+										displayName = epTitle
+									}
 									batchTargets[epIDStr] = StreamRoutingTarget{
 										ProviderIndex: provIdx,
+										VirtualID:     epIDStr,
 										OriginalID:    epIDStr,
 										StreamType:    "series",
+										Name:          displayName,
+										SeriesName:    seriesName,
+										EpisodeTitle:  epLabel,
+										Icon:          epCover,
 									}
 								}
 							}
@@ -1785,4 +1874,83 @@ func (c *Config) rewriteM3U8Body(body string, ctx *gin.Context, location *url.UR
 	}
 
 	return body
+}
+
+func extractItemIcon(item map[string]interface{}) string {
+	for _, key := range []string{"cover", "movie_image", "cover_big", "stream_icon", "icon"} {
+		if val, ok := item[key]; ok && val != nil {
+			s := strings.TrimSpace(fmt.Sprint(val))
+			if s != "" && s != "<nil>" && (strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "/")) {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+func extractVODInfoMetadata(resp interface{}) (string, string) {
+	b, err := json.Marshal(resp)
+	if err != nil {
+		return "", ""
+	}
+	var data map[string]interface{}
+	if err := json.Unmarshal(b, &data); err != nil {
+		return "", ""
+	}
+	name := ""
+	icon := ""
+	if infoMap, ok := data["info"].(map[string]interface{}); ok {
+		if n, ok := infoMap["name"]; ok && n != nil {
+			name = strings.TrimSpace(fmt.Sprint(n))
+		}
+		if name == "" {
+			if n, ok := infoMap["o_name"]; ok && n != nil {
+				name = strings.TrimSpace(fmt.Sprint(n))
+			}
+		}
+		icon = extractItemIcon(infoMap)
+	}
+	if movieData, ok := data["movie_data"].(map[string]interface{}); ok {
+		if n, ok := movieData["name"]; ok && n != nil && strings.TrimSpace(fmt.Sprint(n)) != "" {
+			if name == "" {
+				name = strings.TrimSpace(fmt.Sprint(n))
+			}
+		}
+		if icon == "" {
+			icon = extractItemIcon(movieData)
+		}
+	}
+	return name, icon
+}
+
+func formatSeriesEpisodeLabel(seriesName, epTitle, seasonStr, epNumStr string) string {
+	epTitle = strings.TrimSpace(epTitle)
+	if seriesName != "" && epTitle != "" {
+		trimmedSeries := strings.TrimSpace(seriesName)
+		if len(epTitle) >= len(trimmedSeries) && strings.EqualFold(epTitle[:len(trimmedSeries)], trimmedSeries) {
+			rest := strings.TrimSpace(epTitle[len(trimmedSeries):])
+			rest = strings.TrimLeft(rest, " -–—:|")
+			if rest != "" {
+				epTitle = strings.TrimSpace(rest)
+			}
+		}
+	}
+	sNum, sErr := strconv.Atoi(strings.TrimSpace(seasonStr))
+	eNum, eErr := strconv.Atoi(strings.TrimSpace(epNumStr))
+	code := ""
+	if sErr == nil && eErr == nil && sNum >= 0 && eNum > 0 {
+		code = fmt.Sprintf("S%02dE%02d", sNum, eNum)
+	} else if eErr == nil && eNum > 0 {
+		code = fmt.Sprintf("E%02d", eNum)
+	}
+	if code != "" {
+		if epTitle == "" {
+			return code
+		}
+		if strings.Contains(strings.ToUpper(epTitle), code) {
+			return epTitle
+		}
+		return code + " · " + epTitle
+	}
+	return epTitle
 }

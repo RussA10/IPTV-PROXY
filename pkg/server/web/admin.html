@@ -1142,12 +1142,27 @@
 
         .epg-match-search-grid {
             display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
+            grid-template-columns: repeat(3, minmax(0, 1fr));
             gap: var(--space-4);
+            align-items: stretch;
+        }
+        .epg-match-col {
+            min-width: 0;
+            height: 416px;
+            display: flex;
+            flex-direction: column;
+        }
+        .epg-match-col > .form-label {
+            flex: 0 0 auto;
+            margin-bottom: 6px;
+        }
+        .epg-match-col > .form-control {
+            flex: 0 0 auto;
         }
         .epg-match-results {
             margin-top: 8px;
-            max-height: 280px;
+            flex: 1 1 0;
+            min-height: 0;
             overflow: auto;
             border: 1px solid var(--border-divider);
             border-radius: var(--radius-md);
@@ -1170,6 +1185,20 @@
         .epg-match-option:last-child { border-bottom: 0; }
         .epg-match-option:hover, .epg-match-option.selected { background: var(--bg-elevated); }
         .epg-match-option small { display: block; color: var(--text-secondary); margin-top: 2px; }
+        .epg-match-xmltv-header {
+            flex: 0 0 auto;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            padding: 8px 12px;
+            border: 1px solid var(--border-divider);
+            border-radius: var(--radius-md);
+            background: var(--bg-elevated);
+            margin-bottom: 8px;
+        }
+        .epg-match-xmltv-header strong { overflow-wrap: anywhere; }
+        .epg-match-xmltv-header code { font-size: var(--text-xs); color: var(--text-secondary); overflow-wrap: anywhere; align-self: flex-start; }
+        .epg-match-xmltv-header code:empty { display: none; }
         .epg-match-selected {
             margin-top: var(--space-4);
             padding: var(--space-4);
@@ -1177,16 +1206,10 @@
             border-radius: var(--radius-md);
             background: var(--bg-elevated);
         }
-        .epg-match-pair { display: grid; grid-template-columns: 1fr auto 1fr; gap: var(--space-3); align-items: center; }
-        .epg-match-pair > div { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-        .epg-match-pair strong { overflow-wrap: anywhere; }
-        .epg-match-pair code, .epg-match-provenance { font-size: var(--text-xs); color: var(--text-secondary); overflow-wrap: anywhere; }
-        .epg-match-arrow { color: var(--color-primary); font-size: 20px; }
-        .epg-current-program { margin-top: var(--space-3); padding: var(--space-3); border-radius: var(--radius-sm); background: var(--bg-inset); min-height: 48px; }
-        .epg-match-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-3); }
-        .epg-guide-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); margin-top: var(--space-4); }
-        .epg-guide-pane, .epg-guide-after { min-width: 0; padding: var(--space-3); border: 1px solid var(--border-divider); border-radius: var(--radius-sm); background: var(--bg-inset); }
-        .epg-guide-pane h4, .epg-guide-after h4 { margin: 0 0 4px; font-size: var(--text-label); color: var(--text-primary); }
+        .epg-match-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+        .epg-guide-pane { min-width: 0; padding: var(--space-3); border: 1px solid var(--border-divider); border-radius: var(--radius-md); background: var(--bg-inset); }
+        .epg-match-schedule-pane { flex: 1 1 0; min-height: 0; overflow: auto; }
+        .epg-guide-pane h4 { margin: 0 0 4px; font-size: var(--text-label); color: var(--text-primary); }
         .epg-guide-rows { margin-top: var(--space-2); }
         .epg-guide-row { display: grid; grid-template-columns: minmax(84px, auto) 1fr; gap: var(--space-2); padding: 7px 0; border-bottom: 1px solid var(--border-divider); }
         .epg-guide-row:last-child { border-bottom: 0; }
@@ -1194,15 +1217,15 @@
         .epg-guide-title { color: var(--text-primary); overflow-wrap: anywhere; }
         .epg-guide-source { grid-column: 1 / -1; font-size: var(--text-xs); color: var(--text-secondary); overflow-wrap: anywhere; }
         .epg-guide-placeholder { display: inline-flex; margin: 4px 0; }
-        .epg-guide-after { margin-top: var(--space-3); }
         .epg-option-now { display: block; color: var(--color-primary-text); margin-top: 3px; }
         .epg-option-source { display: block; color: var(--text-secondary); margin-top: 3px; font-family: ui-monospace, Consolas, monospace; font-size: var(--text-xs); }
         .epg-tv-guide { margin: 0 0 var(--space-5); border: 1px solid var(--border-divider); border-radius: var(--radius-md); overflow: hidden; background: var(--bg-elevated); }
         .epg-tv-guide-toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border-divider); flex-wrap: wrap; }
         .epg-tv-guide-toolbar h4 { margin: 0; font-size: var(--text-card-title); }
         .epg-tv-guide-search { width: min(360px, 100%); }
-        .epg-tv-guide-layout { display: grid; grid-template-columns: 235px minmax(0, 1fr); min-height: 560px; }
-        .epg-tv-guide-nav { padding: var(--space-3); border-right: 1px solid var(--border-divider); background: var(--bg-inset); overflow-y: auto; max-height: 720px; }
+        .epg-tv-guide-layout { display: grid; grid-template-columns: 235px minmax(0, 1fr); min-height: 560px; align-items: stretch; }
+        .epg-tv-guide-nav { position: relative; min-height: 0; border-right: 1px solid var(--border-divider); background: var(--bg-inset); }
+        .epg-tv-guide-nav > div { position: absolute; inset: 0; padding: var(--space-3); overflow-y: auto; }
         .epg-tv-nav-title { margin: var(--space-3) 0 var(--space-2); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: .06em; color: var(--text-secondary); }
         .epg-tv-nav-list { display: grid; gap: 3px; }
         .epg-tv-nav-button { width: 100%; text-align: left; padding: 8px 10px; border: 0; border-radius: var(--radius-sm); color: var(--text-primary); background: transparent; overflow-wrap: anywhere; }
@@ -1250,13 +1273,14 @@
         .epg-tv-program-block.current { box-shadow: inset 2px 0 var(--color-primary); }
         .epg-tv-row-now-marker { position: absolute; z-index: 1; top: 0; bottom: 0; border-left: 1px solid var(--color-primary); opacity: .8; pointer-events: none; }
         .epg-tv-empty { padding: 24px; text-align: center; color: var(--text-secondary); }
-        @media (max-width: 760px) {
+        @media (max-width: 900px) {
             .epg-match-search-grid { grid-template-columns: 1fr; }
-            .epg-match-pair { grid-template-columns: 1fr; }
-            .epg-match-arrow { transform: rotate(90deg); justify-self: center; }
-            .epg-guide-comparison { grid-template-columns: 1fr; }
+            .epg-match-col { height: 360px; }
+        }
+        @media (max-width: 760px) {
             .epg-tv-guide-layout { grid-template-columns: 1fr; }
-            .epg-tv-guide-nav { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); max-height: 230px; border-right: 0; border-bottom: 1px solid var(--border-divider); }
+            .epg-tv-guide-nav { max-height: 230px; overflow-y: auto; border-right: 0; border-bottom: 1px solid var(--border-divider); }
+            .epg-tv-guide-nav > div { position: static; }
             .epg-tv-nav-title { grid-column: 1 / -1; margin-top: 0; }
             .epg-tv-preview { grid-template-columns: 1fr; }
             .epg-tv-guide-timebar { grid-template-columns: minmax(140px, 190px) minmax(280px, 1fr); }
@@ -2521,6 +2545,81 @@
             display: none !important;
         }
 
+        .stream-media-col {
+            width: 68px;
+            text-align: center !important;
+        }
+        .stream-media-thumb,
+        .stream-media-fallback {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: var(--radius-xs);
+            border: 1px solid var(--border-divider);
+            background: var(--bg-inset);
+            color: var(--text-secondary);
+            vertical-align: middle;
+            overflow: hidden;
+        }
+        .stream-media-thumb.logo,
+        .stream-media-fallback.logo {
+            width: 48px;
+            height: 36px;
+            padding: 3px;
+            object-fit: contain;
+        }
+        .stream-media-thumb.poster,
+        .stream-media-fallback.poster {
+            width: 42px;
+            height: 60px;
+            object-fit: cover;
+            box-shadow: var(--shadow-raised-sm);
+        }
+        .stream-info-head {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+        .stream-type-badge {
+            display: inline-flex;
+            align-items: center;
+            padding: 1px 7px;
+            border-radius: var(--radius-pill);
+            font-size: 10px;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+            white-space: nowrap;
+        }
+        .stream-type-badge.live {
+            background: var(--color-primary-soft);
+            color: var(--color-primary-text);
+            border: 1px solid rgba(16, 185, 129, 0.28);
+        }
+        .stream-type-badge.movie {
+            background: rgba(59, 130, 246, 0.16);
+            color: #93c5fd;
+            border: 1px solid rgba(59, 130, 246, 0.3);
+        }
+        .stream-type-badge.series {
+            background: rgba(168, 85, 247, 0.16);
+            color: #d8b4fe;
+            border: 1px solid rgba(168, 85, 247, 0.3);
+        }
+        .stream-program-subtitle {
+            margin-top: 2px;
+            font-size: var(--text-secondary);
+            color: var(--color-primary-text);
+            overflow-wrap: anywhere;
+        }
+        .stream-uri-small {
+            margin-top: 2px;
+            font-size: var(--text-label);
+            color: var(--text-secondary);
+            overflow-wrap: anywhere;
+        }
+
         .stream-cards-grid {
             display: none;
             flex-direction: column;
@@ -3015,53 +3114,35 @@
                 </div>
             </div>
             <div class="epg-match-search-grid">
-                <div>
+                <div class="epg-match-col">
                     <label class="form-label" for="epgProviderSearch">1. Provider channel</label>
                     <input id="epgProviderSearch" class="form-control" type="search" placeholder="Search channel name…" oninput="renderEPGMatchReview()" autocomplete="off">
                     <div class="epg-match-results" id="epgProviderResults" role="listbox" aria-label="Provider channels"></div>
                 </div>
-                <div>
+                <div class="epg-match-col">
                     <label class="form-label" for="epgCatalogSearch">2. XMLTV channel</label>
                     <input id="epgCatalogSearch" class="form-control" type="search" placeholder="Search XMLTV name or ID…" oninput="renderEPGMatchReview()" autocomplete="off">
-                    <select id="epgRegionFilter" class="form-control" style="margin-top:8px;" onchange="renderEPGMatchReview()" aria-label="Filter XMLTV sources by region">
-                        <option value="all">All regions and XMLTV sources</option>
-                        <option value="CA">CA · Canada</option>
-                        <option value="US">US · United States</option>
-                        <option value="FR">FR · France</option>
-                        <option value="UK">UK · United Kingdom</option>
-                        <option value="Other">Other sources</option>
-                    </select>
                     <div class="epg-match-results" id="epgCatalogResults" role="listbox" aria-label="XMLTV channels"></div>
                 </div>
-            </div>
-            <div class="epg-match-selected" id="epgMatchSelected" aria-live="polite">
-                <div class="epg-match-pair">
-                    <div><span class="help-text">Provider channel · country/category</span><strong id="epgSelectedProvider">Select a provider channel</strong><code id="epgSelectedProviderId"></code></div>
-                    <span class="epg-match-arrow">→</span>
-                    <div><span class="help-text">XMLTV · now</span><strong id="epgSelectedXMLTV">Select an XMLTV channel</strong><code id="epgSelectedXMLTVId"></code></div>
-                </div>
-                <div class="epg-guide-comparison">
-                    <section class="epg-guide-pane">
-                        <h4>Guide currently served by the server</h4>
-                        <div class="help-text">Before changing this channel's association</div>
-                        <div id="epgServerGuideBefore" class="epg-guide-rows"><span class="help-text">Select a provider channel to load its current guide.</span></div>
-                    </section>
-                    <section class="epg-guide-pane">
+                <div class="epg-match-col" aria-live="polite">
+                    <span class="form-label">3. XMLTV · now</span>
+                    <div class="epg-match-xmltv-header">
+                        <strong id="epgSelectedXMLTV">Select an XMLTV channel</strong>
+                        <code id="epgSelectedXMLTVId"></code>
+                    </div>
+                    <section class="epg-guide-pane epg-match-schedule-pane">
                         <h4 id="epgSelectedGuideHeading">Selected XMLTV guide</h4>
                         <div class="help-text">Current time and next programmes · no full descriptions</div>
                         <div id="epgCurrentProgram" class="epg-guide-rows"><span class="help-text">Select an XMLTV channel to see the schedule and its source file.</span></div>
                     </section>
                 </div>
-                <section class="epg-guide-after" id="epgServerGuideAfterWrap" hidden>
-                    <h4>Guide served after association</h4>
-                    <div id="epgServerGuideAfter" class="epg-guide-rows"><span class="help-text">The server's guide will refresh here after the association is saved.</span></div>
-                </section>
+            </div>
+            <div class="epg-match-selected" id="epgMatchSelected">
                 <div class="epg-match-actions">
                     <button type="button" class="btn" onclick="saveEPGMatchReviewAssociation()" id="btnSaveEPGMatchReview" disabled><i data-icon="link" data-size="14"></i><span>Associate channels</span></button>
                     <button type="button" class="btn btn-secondary" onclick="removeEPGMatchReviewAssociation()" id="btnRemoveEPGMatchReview" disabled><i data-icon="unlink" data-size="14"></i><span>Remove current match</span></button>
-                    <button type="button" class="btn btn-secondary" onclick="inspectEPGMatchReviewStream()" id="btnInspectEPGMatchReview" disabled><i data-icon="play" data-size="14"></i><span>Inspect live stream</span></button>
                 </div>
-                <div class="help-text" style="margin-top:var(--space-2);">Country/region comes from the provider category when available. Live inspection lets you visually check the channel and compare it with XMLTV.</div>
+                <div class="help-text" style="margin-top:var(--space-2);">Country/region comes from the provider category when available.</div>
             </div>
         </div>
     </div>
@@ -6467,6 +6548,7 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
                                 <tr>
                                     <th>User Account</th>
                                     <th>Client IP</th>
+                                    <th class="stream-media-col">Media</th>
                                     <th>Channel / Stream URI</th>
                                     <th>Duration</th>
                                     <th>Status</th>
@@ -6477,15 +6559,38 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
             `;
             let cardsHtml = `<div class="stream-cards-grid mobile-only">`;
             state.streams.forEach(s => {
-                const chanDisplay = s.channel_name
-                    ? `<div style="font-weight:600; color:var(--text-primary);">${escapeHtml(s.channel_name)}</div><div class="mono" style="font-size:var(--text-label); color:var(--text-secondary);">${escapeHtml(s.stream_url || s.stream_id || '')}</div>`
-                    : `<strong class="mono" style="color:var(--color-primary-text);">${escapeHtml(s.stream_url || s.stream_id || 'Active Stream')}</strong>`;
+                const rawType = String(s.stream_type || '').toLowerCase();
+                const streamType = rawType === 'movie' || rawType === 'series' ? rawType : 'live';
+                const isPoster = streamType === 'movie' || streamType === 'series';
+                const thumbClass = isPoster ? 'poster' : 'logo';
+                const typeLabel = streamType === 'movie' ? 'Movie' : (streamType === 'series' ? 'Series' : 'Live TV');
+                const fallbackIconName = streamType === 'movie' ? 'film' : (streamType === 'series' ? 'clapperboard' : 'tv');
+                const mediaHtml = s.icon
+                    ? `<img class="stream-media-thumb ${thumbClass}" src="${escapeHtml(s.icon)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='inline-flex';"><span class="stream-media-fallback ${thumbClass}" style="display:none;">${icon(fallbackIconName, 16)}</span>`
+                    : `<span class="stream-media-fallback ${thumbClass}">${icon(fallbackIconName, 16)}</span>`;
+
+                const primaryTitle = s.channel_name || s.stream_url || s.stream_id || 'Active Stream';
+                const subtitleHtml = s.program_title
+                    ? `<div class="stream-program-subtitle">${escapeHtml(s.program_title)}</div>`
+                    : '';
+                const uriHtml = s.channel_name && (s.stream_url || s.stream_id)
+                    ? `<div class="mono stream-uri-small">${escapeHtml(s.stream_url || s.stream_id || '')}</div>`
+                    : '';
+                const chanDisplay = `
+                    <div class="stream-info-head">
+                        <span class="stream-type-badge ${streamType}">${typeLabel}</span>
+                        <span style="font-weight:600; color:var(--text-primary);">${escapeHtml(primaryTitle)}</span>
+                    </div>
+                    ${subtitleHtml}
+                    ${uriHtml}
+                `;
                 const chanAttr = escapeJs(s.channel_name || '');
 
                 html += `
                     <tr>
                         <td><strong style="color:var(--text-primary); display:inline-flex; align-items:center; gap:6px;">${icon('user', 14, 'icon-accent')} ${escapeHtml(s.username || 'Direct')}</strong></td>
                         <td><code>${escapeHtml(s.ip || 'Unknown')}</code></td>
+                        <td class="stream-media-col">${mediaHtml}</td>
                         <td>${chanDisplay}</td>
                         <td><span>${escapeHtml(s.duration || '0s')}</span></td>
                         <td><span class="url-pill online"><span class="status-dot" style="background:var(--success);"></span> Streaming</span></td>
@@ -6507,7 +6612,7 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
                         </div>
                         <div class="stream-card-meta">
                             <div class="stream-card-meta-row"><span>Client IP</span><code>${escapeHtml(s.ip || 'Unknown')}</code></div>
-                            <div class="stream-card-meta-row"><span>Channel / URI</span><div>${chanDisplay}</div></div>
+                            <div class="stream-card-meta-row" style="align-items:center; gap:10px;">${mediaHtml}<div style="flex:1; min-width:0;">${chanDisplay}</div></div>
                             <div class="stream-card-meta-row"><span>Duration</span><span>${escapeHtml(s.duration || '0s')}</span></div>
                         </div>
                     </div>
@@ -8451,7 +8556,6 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         if (providerSearch) providerSearch.value = String(stream.name || '');
         renderEPGProviderTVGuide();
         renderEPGMatchReview();
-        loadEPGServerGuide(stream, 'epgServerGuideBefore');
         playEPGGuidePreview(stream);
         try {
             const schedule = await fetchEPGGuideSchedule(stream);
@@ -8558,7 +8662,6 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
             if (state.epgSourceOptions.length && !state.epgCompareSelectedChannel) state.epgCompareSelectedChannel = state.epgSourceOptions[0];
             renderEPGMatchReview();
             renderEPGProviderTVGuide();
-            if (state.epgCompareSelectedStream) loadEPGServerGuide(state.epgCompareSelectedStream, 'epgServerGuideBefore');
             state.epgMatchReviewLoaded = true;
             if (!state.epgSourceOptions.length) {
                 if (status) status.textContent = `${state.epgLiveStreams.length} provider channels · waiting for the XMLTV index…`;
@@ -8620,10 +8723,9 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
             const region = getEPGCompareCategory(stream);
             return `${stream.name || ''} ${getEPGCompareStreamID(stream)} ${region}`.toLowerCase().includes(providerQuery);
         }).slice(0, 100);
-        const regionFilter = el('epgRegionFilter')?.value || 'all';
         const catalogMatches = (state.epgSourceOptions || []).filter(channel => {
             const text = [channel.id, ...(channel.display_names || []), channel.source_name, channel.source_url].join(' ').toLowerCase();
-            return text.includes(catalogQuery) && (regionFilter === 'all' || channel.region === regionFilter);
+            return text.includes(catalogQuery);
         }).slice(0, 100);
 
         providerResults.innerHTML = providerMatches.length ? providerMatches.map(stream => {
@@ -8653,16 +8755,11 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
 
         const stream = state.epgCompareSelectedStream;
         const channel = state.epgCompareSelectedChannel;
-        const streamID = stream ? getEPGCompareStreamID(stream) : '';
-        const category = stream ? getEPGCompareCategory(stream) : '';
         const currentMapping = stream ? getEPGCompareMapping(stream) : '';
-        el('epgSelectedProvider').textContent = stream ? String(stream.name || `Stream ${streamID}`) : 'Select a provider channel';
-        el('epgSelectedProviderId').textContent = stream ? `${category ? `Group / region: ${category} · ` : 'Country/region not supplied · '}Stream ID ${streamID} · Current EPG: ${currentMapping || 'none'}` : '';
         el('epgSelectedXMLTV').textContent = channel ? ((channel.display_names && channel.display_names[0]) || channel.id) : 'Select an XMLTV channel';
         el('epgSelectedXMLTVId').textContent = channel ? channel.id : '';
         el('btnSaveEPGMatchReview').disabled = !(stream && channel);
         el('btnRemoveEPGMatchReview').disabled = !(stream && currentMapping);
-        el('btnInspectEPGMatchReview').disabled = !stream;
         if (channel && `${channel.source_id}|${channel.id}` !== epgReviewProgrammeID) {
             epgReviewProgrammeID = `${channel.source_id}|${channel.id}`;
             renderEPGSelectedSourceGuide(channel);
@@ -8700,33 +8797,6 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
             const decoded = new TextDecoder('utf-8', {fatal:true}).decode(bytes);
             return /[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(decoded) ? raw : decoded;
         } catch (_) { return raw; }
-    }
-    async function loadEPGServerGuide(stream, targetID) {
-        const target = el(targetID);
-        if (!target || !stream) return;
-        const streamID = getEPGCompareStreamID(stream);
-        target.innerHTML = '<span class="help-text">Loading the server guide…</span>';
-        const user = (state.users || []).find(item => item.enabled !== false) || (state.users || [])[0] || {};
-        try {
-            const url = `/player_api.php?username=${encodeURIComponent(user.username || 'admin')}&password=${encodeURIComponent(user.password || '')}&action=get_short_epg&stream_id=${encodeURIComponent(streamID)}&limit=5`;
-            const response = await fetch(url);
-            if (!response.ok) throw new Error('Could not read the server schedule');
-            const data = await response.json();
-            const items = Array.isArray(data) ? data : (data.epg_listings || data.listings || []);
-            const programmes = items.map(item => {
-                const title = decodeEPGText(item.title || '');
-                const start = item.start || item.start_time || (Number(item.start_timestamp) ? new Date(Number(item.start_timestamp) * 1000).toISOString() : '');
-                const end = item.end || item.stop || (Number(item.stop_timestamp) ? new Date(Number(item.stop_timestamp) * 1000).toISOString() : '');
-                const now = Date.now();
-                const startMS = new Date(start).getTime();
-                const endMS = new Date(end).getTime();
-                return { title, start, end, is_current: Number.isFinite(startMS) && Number.isFinite(endMS) && startMS <= now && now < endMS };
-            }).filter(item => item.title && !/^(no information|unknown|n\/a)$/i.test(item.title.trim()));
-            const source = items[0]?.source_name ? `${items[0].source_name} · ${items[0].source_url || ''}` : 'Programme currently served by provider/proxy';
-            target.innerHTML = renderEPGProgramRows(programmes, source);
-        } catch (error) {
-            target.innerHTML = `<span class="url-pill offline">${escapeHtml(error.message)}</span>`;
-        }
     }
 
     async function saveEPGMatchReviewMappings() {
@@ -8766,8 +8836,6 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
             const updatedSchedule = await fetchEPGGuideSchedule(stream);
             renderEPGGuideProgramInfo(stream, updatedSchedule);
             renderEPGProviderTVGuideRowsOnly();
-            el('epgServerGuideAfterWrap').hidden = false;
-            await loadEPGServerGuide(stream, 'epgServerGuideAfter');
             showToast(`Associated ${stream.name || 'channel'} with ${channel.id}`, 'success');
         } catch (error) {
             showToast(`Failed to save EPG match: ${error.message}`, 'error');
@@ -8782,19 +8850,15 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         delete state.epgCustomMappingSources[streamID];
         try {
             await saveEPGMatchReviewMappings();
-            el('epgServerGuideAfterWrap').hidden = false;
-            await loadEPGServerGuide(stream, 'epgServerGuideAfter');
+            const guideWindow = state.epgGuideWindowStart || getEPGGuideWindowStart();
+            state.epgGuideSchedulePending.delete(`${streamID}@${guideWindow}`);
+            const updatedSchedule = await fetchEPGGuideSchedule(stream);
+            renderEPGGuideProgramInfo(stream, updatedSchedule);
+            renderEPGProviderTVGuideRowsOnly();
             showToast('EPG match removed. Automatic matching is disabled for this stream.', 'success');
         } catch (error) {
             showToast(`Failed to remove EPG match: ${error.message}`, 'error');
         }
-    }
-
-    function inspectEPGMatchReviewStream() {
-        const stream = state.epgCompareSelectedStream;
-        if (!stream) return;
-        const user = (state.users || []).find(item => item.enabled !== false) || (state.users || [])[0] || {};
-        StreamInspector.inspectDirect(getEPGCompareStreamID(stream), user.username || 'admin', stream.name || 'Live channel');
     }
 
     state.epgCatalog = [];

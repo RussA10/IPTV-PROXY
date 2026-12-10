@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"encoding/base64"
@@ -443,7 +444,8 @@ func (e *EPGEnricher) DeleteSource(id string) bool {
 	e.mu.Unlock()
 
 	if found {
-		go e.RefreshAll(true)
+		_ = os.Remove(e.cacheFilePath(id))
+		go e.RefreshAll(false)
 	}
 	return found
 }
@@ -464,7 +466,7 @@ func (e *EPGEnricher) ToggleSource(id string, enabled bool) bool {
 	e.mu.Unlock()
 
 	if found {
-		go e.RefreshAll(true)
+		go e.RefreshAll(false)
 	}
 	return found
 }
@@ -497,39 +499,57 @@ func (e *EPGEnricher) GetEPGChannels() []EPGChannel {
 	return out
 }
 
+// GetChannelIcon returns the XMLTV channel icon URL for a given EPG channel ID, if available.
+func (e *EPGEnricher) GetChannelIcon(epgID string) string {
+	if e == nil || strings.TrimSpace(epgID) == "" {
+		return ""
+	}
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	if ch, ok := e.channels[epgID]; ok && ch.Icon != "" {
+		return ch.Icon
+	}
+	if canonID, ok := e.channelIndex[NormalizeEPGChannelKey(epgID)]; ok {
+		if ch, ok := e.channels[canonID]; ok && ch.Icon != "" {
+			return ch.Icon
+		}
+	}
+	return ""
+}
+
 func (e *EPGEnricher) GetEPGChannelOptions(now time.Time) []EPGChannelOption {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 
-	options := make([]EPGChannelOption, 0)
+	options := make([]EPGChannelOption, 0, len(e.channels))
+	sourceByID := make(map[string]EPGSourceItem, len(e.sources))
+	for _, item := range e.sources {
+		sourceByID[item.ID] = item
+	}
 	for sourceID, channels := range e.sourceChannels {
 		programMap := e.sourcePrograms[sourceID]
 		channelIndex := e.sourceIndexes[sourceID]
-		var source EPGSourceItem
-		for _, item := range e.sources {
-			if item.ID == sourceID {
-				source = item
-				break
-			}
-		}
+		source := sourceByID[sourceID]
+		region := epgSourceRegion(source)
 		for _, channel := range channels {
-			programs := programMap[channel.ID]
-			if len(programs) == 0 {
+			ordered := programMap[channel.ID]
+			if len(ordered) == 0 {
 				if canonicalID := channelIndex[strings.ToLower(channel.ID)]; canonicalID != "" {
-					programs = programMap[canonicalID]
+					ordered = programMap[canonicalID]
 				}
 			}
-			ordered := append([]EPGProgram(nil), programs...)
-			sort.Slice(ordered, func(i, j int) bool { return ordered[i].Start.Before(ordered[j].Start) })
 			option := EPGChannelOption{
 				EPGChannel: channel,
 				SourceID:   sourceID,
 				SourceName: source.Name,
 				SourceURL:  source.URL,
-				Region:     epgSourceRegion(source),
+				Region:     region,
 			}
 			for i := range ordered {
 				program := ordered[i]
+				if !program.End.After(now) {
+					continue
+				}
 				brief := EPGProgramBrief{Title: program.Title, Start: program.Start, End: program.End}
 				if !now.Before(program.Start) && now.Before(program.End) {
 					if !IsPlaceholderEPGTitle(program.Title) {
@@ -537,8 +557,11 @@ func (e *EPGEnricher) GetEPGChannelOptions(now time.Time) []EPGChannelOption {
 					}
 					continue
 				}
-				if program.Start.After(now) && len(option.Upcoming) < 2 {
+				if program.Start.After(now) {
 					option.Upcoming = append(option.Upcoming, brief)
+					if len(option.Upcoming) >= 2 {
+						break
+					}
 				}
 			}
 			options = append(options, option)
@@ -612,12 +635,16 @@ func fetchEPGStream(urlStr string) (io.ReadCloser, error) {
 	return resp2.Body, nil
 }
 
+func (e *EPGEnricher) cacheFilePath(sourceID string) string {
+	key := base64.RawURLEncoding.EncodeToString([]byte(sourceID))
+	return filepath.Join(e.cacheDir, key+".xmltv")
+}
+
 func (e *EPGEnricher) cachedEPGStream(source EPGSourceItem, force bool) (io.ReadCloser, error) {
 	if err := os.MkdirAll(e.cacheDir, 0755); err != nil {
 		return nil, err
 	}
-	key := base64.RawURLEncoding.EncodeToString([]byte(source.ID))
-	path := filepath.Join(e.cacheDir, key+".xmltv")
+	path := e.cacheFilePath(source.ID)
 	if !force {
 		if info, err := os.Stat(path); err == nil && time.Since(info.ModTime()) < 24*time.Hour {
 			return os.Open(path)
@@ -625,6 +652,9 @@ func (e *EPGEnricher) cachedEPGStream(source EPGSourceItem, force bool) (io.Read
 	}
 	body, err := fetchEPGStream(source.URL)
 	if err != nil {
+		if _, statErr := os.Stat(path); statErr == nil {
+			return os.Open(path)
+		}
 		return nil, err
 	}
 	tmp := path + ".tmp"
@@ -651,6 +681,12 @@ func (e *EPGEnricher) cachedEPGStream(source EPGSourceItem, force bool) (io.Read
 	return os.Open(path)
 }
 
+func isCatchAllEPGSource(source EPGSourceItem) bool {
+	lowURL := strings.ToLower(source.URL)
+	lowName := strings.ToLower(source.Name)
+	return strings.Contains(lowURL, "all_sources") || strings.Contains(lowName, "all channel") || strings.Contains(lowName, "all sources")
+}
+
 // RefreshAll downloads and parses all enabled external XMLTV sources.
 func (e *EPGEnricher) RefreshAll(force bool) { e.refreshSources(force, "") }
 
@@ -667,6 +703,7 @@ func (e *EPGEnricher) refreshSources(force bool, onlyID string) {
 	copy(sourcesCopy, e.sources)
 	e.mu.Unlock()
 
+	refreshStart := time.Now()
 	defer func() {
 		e.mu.Lock()
 		e.isRefreshing = false
@@ -678,6 +715,47 @@ func (e *EPGEnricher) refreshSources(force bool, onlyID string) {
 		}
 	}()
 
+	// Order sources so specific/regional sources are indexed before catch-all bundles (e.g. ALL_SOURCES)
+	// enabling cross-source channel deduplication to keep the most specific source first.
+	activeSources := make([]EPGSourceItem, 0, len(sourcesCopy))
+	for _, s := range sourcesCopy {
+		if (!s.Enabled && onlyID == "") || strings.TrimSpace(s.URL) == "" {
+			continue
+		}
+		activeSources = append(activeSources, s)
+	}
+	sort.SliceStable(activeSources, func(i, j int) bool {
+		ci, cj := isCatchAllEPGSource(activeSources[i]), isCatchAllEPGSource(activeSources[j])
+		if ci != cj {
+			return !ci
+		}
+		gi, gj := epgSourceCategoryGroup(activeSources[i]) != "", epgSourceCategoryGroup(activeSources[j]) != ""
+		if gi != gj {
+			return gi
+		}
+		return false
+	})
+
+	// Step 1: Download / ensure disk cache in parallel (up to 4 concurrent downloads)
+	fetchErrors := make([]error, len(activeSources))
+	var fetchWG sync.WaitGroup
+	sem := make(chan struct{}, 4)
+	for i, s := range activeSources {
+		fetchWG.Add(1)
+		go func(idx int, src EPGSourceItem) {
+			defer fetchWG.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			rc, err := e.cachedEPGStream(src, force && (onlyID == "" || onlyID == src.ID))
+			if err != nil {
+				fetchErrors[idx] = err
+				return
+			}
+			rc.Close()
+		}(i, s)
+	}
+	fetchWG.Wait()
+
 	newProgMap := make(map[string][]EPGProgram)
 	newChannels := make(map[string]EPGChannel)
 	newIndex := make(map[string]string)
@@ -686,35 +764,37 @@ func (e *EPGEnricher) refreshSources(force bool, onlyID string) {
 	newSourceChannels := make(map[string][]EPGChannel)
 	newSourceIndexes := make(map[string]map[string]string)
 	newSourcePrograms := make(map[string]map[string][]EPGProgram)
+	seenChannels := make(map[string]bool)
 
 	now := time.Now()
 	// Retention window: now - 6 hours to now + 36 hours keeps memory footprint minimal
 	windowStart := now.Add(-6 * time.Hour)
 	windowEnd := now.Add(36 * time.Hour)
 
-	for idx, s := range sourcesCopy {
-		if (!s.Enabled && onlyID == "") || strings.TrimSpace(s.URL) == "" {
-			continue
-		}
-
-		log.Printf("[iptv-proxy] Fetching external EPG source %q (%s)...", s.Name, s.URL)
-		body, errFetch := e.cachedEPGStream(s, force && (onlyID == "" || onlyID == s.ID))
-		if errFetch != nil {
+	// Step 2: Stream-parse cached files sequentially with cross-source deduplication & early Skip()
+	for idx, s := range activeSources {
+		if errFetch := fetchErrors[idx]; errFetch != nil {
 			log.Printf("[iptv-proxy] Failed to download EPG %s: %v", s.URL, errFetch)
 			e.updateSourceStatus(s.ID, 0, 0, errFetch.Error())
 			continue
 		}
 
+		body, errOpen := e.cachedEPGStream(s, false)
+		if errOpen != nil {
+			log.Printf("[iptv-proxy] Failed to open cached EPG %s: %v", s.URL, errOpen)
+			e.updateSourceStatus(s.ID, 0, 0, errOpen.Error())
+			continue
+		}
+
 		var reader io.Reader = body
-		// Transparently decompress gzip
+		var gzReader *gzip.Reader
 		bufHeader := make([]byte, 2)
 		nRead, _ := io.ReadFull(body, bufHeader)
 		if nRead == 2 && bufHeader[0] == 0x1f && bufHeader[1] == 0x8b {
 			combined := io.MultiReader(bytes.NewReader(bufHeader), body)
-			gzReader, gzErr := gzip.NewReader(combined)
-			if gzErr == nil {
-				reader = gzReader
-				defer gzReader.Close()
+			if gz, gzErr := gzip.NewReader(combined); gzErr == nil {
+				gzReader = gz
+				reader = gz
 			} else {
 				reader = combined
 			}
@@ -725,66 +805,78 @@ func (e *EPGEnricher) refreshSources(force bool, onlyID string) {
 		sourcePrograms := make(map[string][]EPGProgram)
 		sourceChannels := make(map[string]EPGChannel)
 		sourceIndex := make(map[string]string)
-		cCount, pCount, errParse := parseXMLTVStream(reader, windowStart, windowEnd, sourcePrograms, sourceChannels, sourceIndex)
+		cCount, pCount, skippedCh, errParse := parseXMLTVStream(
+			reader, windowStart, windowEnd,
+			s.Name, s.URL, seenChannels,
+			sourcePrograms, sourceChannels, sourceIndex,
+		)
+		if gzReader != nil {
+			gzReader.Close()
+		}
 		body.Close()
-		categoryGroup := epgSourceCategoryGroup(s)
-		for id, channel := range sourceChannels {
-			newChannels[id] = channel
-			newSourceChannels[s.ID] = append(newSourceChannels[s.ID], channel)
-		}
+
+		// Sort programmes chronologically once per channel (shared read-only across all maps)
 		for id, programs := range sourcePrograms {
-			for i := range programs {
-				programs[i].SourceName = s.Name
-				programs[i].SourceURL = s.URL
+			if len(programs) > 1 {
+				sort.Slice(programs, func(i, j int) bool {
+					return programs[i].Start.Before(programs[j].Start)
+				})
+				sourcePrograms[id] = programs
 			}
-			sourcePrograms[id] = programs
+			seenChannels[id] = true
 		}
+
+		categoryGroup := epgSourceCategoryGroup(s)
+		srcChList := make([]EPGChannel, 0, len(sourceChannels))
+		for id, channel := range sourceChannels {
+			if _, exists := newChannels[id]; !exists || len(sourcePrograms[id]) > 0 {
+				newChannels[id] = channel
+			}
+			srcChList = append(srcChList, channel)
+		}
+		newSourceChannels[s.ID] = srcChList
 		newSourcePrograms[s.ID] = sourcePrograms
 		newSourceIndexes[s.ID] = sourceIndex
+
 		if categoryGroup == "" {
 			for id, programs := range sourcePrograms {
-				newProgMap[id] = append(newProgMap[id], programs...)
+				if existing := newProgMap[id]; len(existing) == 0 {
+					newProgMap[id] = programs
+				}
 			}
 			for key, id := range sourceIndex {
-				newIndex[key] = id
+				if _, exists := newIndex[key]; !exists {
+					newIndex[key] = id
+				}
 			}
-		}
-		if categoryGroup != "" {
+		} else {
 			if categoryPrograms[categoryGroup] == nil {
 				categoryPrograms[categoryGroup] = make(map[string][]EPGProgram)
 				categoryIndexes[categoryGroup] = make(map[string]string)
 			}
 			for id, programs := range sourcePrograms {
-				categoryPrograms[categoryGroup][id] = append(categoryPrograms[categoryGroup][id], programs...)
+				if existing := categoryPrograms[categoryGroup][id]; len(existing) == 0 {
+					categoryPrograms[categoryGroup][id] = programs
+				}
 			}
 			for key, id := range sourceIndex {
-				categoryIndexes[categoryGroup][key] = id
+				if _, exists := categoryIndexes[categoryGroup][key]; !exists {
+					categoryIndexes[categoryGroup][key] = id
+				}
 			}
 		}
 
 		if errParse != nil {
-			log.Printf("[iptv-proxy] Warning parsing XMLTV %s: %v (indexed %d channels, %d programs)", s.URL, errParse, cCount, pCount)
+			log.Printf("[iptv-proxy] Warning parsing XMLTV %s: %v (indexed %d channels, %d programs, skipped %d duplicates)", s.URL, errParse, cCount, pCount, skippedCh)
 		} else {
-			log.Printf("[iptv-proxy] Indexed external EPG %q: %d channels, %d programs", s.Name, cCount, pCount)
+			log.Printf("[iptv-proxy] Indexed external EPG %q: %d channels, %d programs (skipped %d duplicate channels)", s.Name, cCount, pCount, skippedCh)
 		}
 
-		sourcesCopy[idx].ChannelCount = cCount
-		sourcesCopy[idx].ProgramCount = pCount
-		sourcesCopy[idx].LastUpdated = time.Now()
 		errMsg := ""
 		if errParse != nil {
 			errMsg = errParse.Error()
 		}
 		e.updateSourceStatus(s.ID, cCount, pCount, errMsg)
-	}
-
-	// Sort programmes chronologically per channel
-	for k := range newProgMap {
-		progs := newProgMap[k]
-		sort.Slice(progs, func(i, j int) bool {
-			return progs[i].Start.Before(progs[j].Start)
-		})
-		newProgMap[k] = progs
 	}
 
 	e.mu.Lock()
@@ -799,10 +891,12 @@ func (e *EPGEnricher) refreshSources(force bool, onlyID string) {
 	e.mu.Unlock()
 
 	readyEntries := 0
-	for _, programmes := range newProgMap {
-		readyEntries += len(programmes)
+	for _, srcMap := range newSourcePrograms {
+		for _, programmes := range srcMap {
+			readyEntries += len(programmes)
+		}
 	}
-	log.Printf("[iptv-proxy] External EPG index updated: total %d channels, %d schedule entries ready.", len(newChannels), readyEntries)
+	log.Printf("[iptv-proxy] External EPG index updated in %s: total %d unique channels, %d schedule entries ready.", time.Since(refreshStart).Truncate(time.Millisecond), len(newChannels), readyEntries)
 }
 
 func (e *EPGEnricher) updateSourceStatus(id string, cCount, pCount int, lastErr string) {
@@ -979,40 +1073,122 @@ func IsPlaceholderEPGTitle(title string) bool {
 	return false
 }
 
+func parse2Digits(s string, i int) (int, bool) {
+	a := s[i] - '0'
+	b := s[i+1] - '0'
+	if a > 9 || b > 9 {
+		return 0, false
+	}
+	return int(a)*10 + int(b), true
+}
+
 func parseXMLTVTimestamp(s string) (time.Time, error) {
 	s = strings.TrimSpace(s)
-	if len(s) >= 14 {
-		clean := s[:14]
-		t, err := time.Parse("20060102150405", clean)
-		if err == nil {
-			// Parse timezone offset (+0000, -0400, etc.)
-			if len(s) >= 20 && (s[15] == '+' || s[15] == '-') {
-				offsetStr := s[15:20]
-				var sign int = 1
-				if offsetStr[0] == '-' {
-					sign = -1
-				}
-				var hours, mins int
-				fmt.Sscanf(offsetStr[1:], "%02d%02d", &hours, &mins)
-				zoneOffset := time.Duration(sign*(hours*3600+mins*60)) * time.Second
+	if len(s) < 14 {
+		return time.Time{}, fmt.Errorf("invalid xmltv time %q", s)
+	}
+	y1, ok1 := parse2Digits(s, 0)
+	y2, ok2 := parse2Digits(s, 2)
+	mon, ok3 := parse2Digits(s, 4)
+	day, ok4 := parse2Digits(s, 6)
+	hr, ok5 := parse2Digits(s, 8)
+	min, ok6 := parse2Digits(s, 10)
+	sec, ok7 := parse2Digits(s, 12)
+	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 || !ok7 {
+		return time.Time{}, fmt.Errorf("invalid xmltv time %q", s)
+	}
+	t := time.Date(y1*100+y2, time.Month(mon), day, hr, min, sec, 0, time.UTC)
+
+	// Parse optional timezone offset (" +0000", " -0400", "+0000", "-0400")
+	tzPos := 14
+	for tzPos < len(s) && s[tzPos] == ' ' {
+		tzPos++
+	}
+	if tzPos+5 <= len(s) && (s[tzPos] == '+' || s[tzPos] == '-') {
+		sign := 1
+		if s[tzPos] == '-' {
+			sign = -1
+		}
+		if oh, okH := parse2Digits(s, tzPos+1); okH {
+			if om, okM := parse2Digits(s, tzPos+3); okM {
+				zoneOffset := time.Duration(sign*(oh*3600+om*60)) * time.Second
 				t = t.Add(-zoneOffset)
 			}
-			return t, nil
 		}
 	}
-	return time.Time{}, fmt.Errorf("invalid xmltv time %q", s)
+	return t, nil
+}
+
+func readXMLText(decoder *xml.Decoder) (string, error) {
+	var sb strings.Builder
+	depth := 1
+	for depth > 0 {
+		tok, err := decoder.Token()
+		if err != nil {
+			return "", err
+		}
+		switch v := tok.(type) {
+		case xml.StartElement:
+			depth++
+		case xml.EndElement:
+			depth--
+		case xml.CharData:
+			if depth == 1 {
+				sb.Write(v)
+			}
+		}
+	}
+	return strings.TrimSpace(sb.String()), nil
+}
+
+func readProgrammeTitleDesc(decoder *xml.Decoder) (string, string, error) {
+	var title, desc string
+	depth := 1
+	for depth > 0 {
+		tok, err := decoder.Token()
+		if err != nil {
+			return title, desc, err
+		}
+		switch el := tok.(type) {
+		case xml.StartElement:
+			if depth == 1 && el.Name.Local == "title" && title == "" {
+				t, err := readXMLText(decoder)
+				if err != nil {
+					return title, desc, err
+				}
+				title = t
+			} else if depth == 1 && el.Name.Local == "desc" && desc == "" {
+				d, err := readXMLText(decoder)
+				if err != nil {
+					return title, desc, err
+				}
+				desc = d
+			} else {
+				if err := decoder.Skip(); err != nil {
+					return title, desc, err
+				}
+			}
+		case xml.EndElement:
+			depth--
+		}
+	}
+	return title, desc, nil
 }
 
 func parseXMLTVStream(
 	r io.Reader,
 	winStart, winEnd time.Time,
+	sourceName, sourceURL string,
+	skipChannels map[string]bool,
 	pMap map[string][]EPGProgram,
 	cMap map[string]EPGChannel,
 	indexMap map[string]string,
-) (int, int, error) {
-	decoder := xml.NewDecoder(r)
+) (int, int, int, error) {
+	br := bufio.NewReaderSize(r, 256*1024)
+	decoder := xml.NewDecoder(br)
 	cCount := 0
 	pCount := 0
+	skippedCh := 0
 
 	var curChanID string
 	var curChanNames []string
@@ -1024,7 +1200,7 @@ func parseXMLTVStream(
 			if err == io.EOF {
 				break
 			}
-			return cCount, pCount, err
+			return cCount, pCount, skippedCh, err
 		}
 
 		switch el := tok.(type) {
@@ -1036,18 +1212,31 @@ func parseXMLTVStream(
 				for _, attr := range el.Attr {
 					if attr.Name.Local == "id" {
 						curChanID = attr.Value
+						break
+					}
+				}
+				if curChanID == "" || skipChannels[curChanID] {
+					if curChanID != "" {
+						skippedCh++
+					}
+					curChanID = ""
+					if err := decoder.Skip(); err != nil {
+						return cCount, pCount, skippedCh, err
 					}
 				}
 			} else if el.Name.Local == "display-name" && curChanID != "" {
-				var name string
-				if errD := decoder.DecodeElement(&name, &el); errD == nil && name != "" {
+				if name, errD := readXMLText(decoder); errD == nil && name != "" {
 					curChanNames = append(curChanNames, name)
 				}
 			} else if el.Name.Local == "icon" && curChanID != "" {
 				for _, attr := range el.Attr {
 					if attr.Name.Local == "src" {
 						curChanIcon = attr.Value
+						break
 					}
+				}
+				if err := decoder.Skip(); err != nil {
+					return cCount, pCount, skippedCh, err
 				}
 			} else if el.Name.Local == "programme" {
 				var chanAttr, startAttr, stopAttr string
@@ -1061,34 +1250,47 @@ func parseXMLTVStream(
 						stopAttr = attr.Value
 					}
 				}
+				if chanAttr == "" || skipChannels[chanAttr] {
+					if err := decoder.Skip(); err != nil {
+						return cCount, pCount, skippedCh, err
+					}
+					continue
+				}
 
 				startTime, errS := parseXMLTVTimestamp(startAttr)
 				stopTime, errE := parseXMLTVTimestamp(stopAttr)
-
-				var progData struct {
-					Title string `xml:"title"`
-					Desc  string `xml:"desc"`
+				if errS != nil || errE != nil || !stopTime.After(winStart) || !startTime.Before(winEnd) {
+					if err := decoder.Skip(); err != nil {
+						return cCount, pCount, skippedCh, err
+					}
+					continue
 				}
-				if errDec := decoder.DecodeElement(&progData, &el); errDec == nil {
-					if errS == nil && errE == nil && stopTime.After(winStart) && startTime.Before(winEnd) {
-						if !IsPlaceholderEPGTitle(progData.Title) {
-							prog := EPGProgram{
-								Title:       progData.Title,
-								Description: progData.Desc,
-								Start:       startTime,
-								End:         stopTime,
-							}
-							if chanAttr != "" {
-								pMap[chanAttr] = append(pMap[chanAttr], prog)
-								// Also index under normalized chan ID
-								normID := NormalizeEPGChannelKey(chanAttr)
-								if normID != "" && normID != chanAttr {
-									pMap[normID] = append(pMap[normID], prog)
-								}
-								pCount++
+
+				title, desc, errProg := readProgrammeTitleDesc(decoder)
+				if errProg != nil {
+					return cCount, pCount, skippedCh, errProg
+				}
+				if !IsPlaceholderEPGTitle(title) {
+					pMap[chanAttr] = append(pMap[chanAttr], EPGProgram{
+						Title:       title,
+						Description: desc,
+						Start:       startTime,
+						End:         stopTime,
+						SourceName:  sourceName,
+						SourceURL:   sourceURL,
+					})
+					if _, hasRaw := cMap[chanAttr]; !hasRaw {
+						rawKey := strings.ToLower(strings.TrimSpace(chanAttr))
+						if _, ok := indexMap[rawKey]; !ok {
+							indexMap[rawKey] = chanAttr
+						}
+						if normID := NormalizeEPGChannelKey(chanAttr); normID != "" {
+							if _, ok := indexMap[normID]; !ok {
+								indexMap[normID] = chanAttr
 							}
 						}
 					}
+					pCount++
 				}
 			}
 		case xml.EndElement:
@@ -1098,7 +1300,6 @@ func parseXMLTVStream(
 					DisplayNames: append([]string(nil), curChanNames...),
 					Icon:         curChanIcon,
 				}
-				// Register in index
 				rawKey := strings.ToLower(strings.TrimSpace(curChanID))
 				indexMap[rawKey] = curChanID
 
@@ -1117,7 +1318,7 @@ func parseXMLTVStream(
 			}
 		}
 	}
-	return cCount, pCount, nil
+	return cCount, pCount, skippedCh, nil
 }
 
 // ResolveChannelEPGID finds the best XMLTV channel ID for a stream using:
