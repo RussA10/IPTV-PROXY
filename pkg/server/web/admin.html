@@ -984,6 +984,12 @@
             gap: 6px;
         }
 
+        #updateHeaderBtn.update-available {
+            border-color: var(--danger-border);
+            color: var(--danger);
+            box-shadow: 0 0 0 2px var(--danger-soft), var(--shadow-raised-sm);
+        }
+
         .btn-icon {
             padding: 8px;
             width: 36px;
@@ -4196,7 +4202,7 @@
             </div>
         </div>
         <div class="modal-footer" style="justify-content:space-between;">
-            <a href="https://github.com/chernandezweb/iptv-proxy" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">
+            <a href="https://github.com/RussA10/IPTV-PROXY" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">
                 <i data-icon="external-link" data-size="14"></i>
                 <span>GitHub Repository</span>
             </a>
@@ -7312,12 +7318,17 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
     // =========================================================
     // 9. VERSION CHECKER & UPDATES MODAL
     // =========================================================
-    let latestUpdateCommand = 'cd ~/iptv-proxy && git pull origin master && docker compose up -d --build';
+    const UPDATE_REPO_SLUG = 'RussA10/IPTV-PROXY';
+    const UPDATE_BRANCH = 'main';
+    let latestUpdateCommand = 'cd ~/iptv-proxy && git pull origin main && docker compose up -d --build';
     let currentVersionInfo = null;
+    let lastNotifiedUpdateCommit = '';
 
     async function enrichVersionWithBrowserFetch(data) {
         try {
-            const ghRes = await fetch('https://api.github.com/repos/chernandezweb/iptv-proxy/commits?per_page=15');
+            const repo = (data && data.repo) ? data.repo : UPDATE_REPO_SLUG;
+            const branch = (data && data.branch) ? data.branch : UPDATE_BRANCH;
+            const ghRes = await fetch(`https://api.github.com/repos/${repo}/commits?sha=${encodeURIComponent(branch)}&per_page=15`);
             if (!ghRes.ok) return;
             const ghList = await ghRes.json();
             if (!Array.isArray(ghList) || ghList.length === 0) return;
@@ -7363,30 +7374,45 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         } catch (_) {}
     }
 
-    function updateHeaderBadgeUI(data) {
+    function updateHeaderBadgeUI(data, notifyIfNew = false) {
         const badge = document.getElementById('updateHeaderBadge');
         const btn = document.getElementById('updateHeaderBtn');
         if (!badge) return;
 
         if (!data || data.check_failed) {
             badge.style.display = 'none';
-            if (btn) btn.title = 'Check for updates from GitHub';
+            if (btn) {
+                btn.classList.remove('update-available');
+                btn.title = 'Check for updates from GitHub';
+            }
             return;
         }
 
+        const branch = data.branch || UPDATE_BRANCH;
         if (data.is_up_to_date) {
             badge.style.display = 'inline-flex';
             badge.className = 'badge badge-green';
             badge.textContent = 'Up to date';
-            if (btn) btn.title = `Running latest version (${data.current_commit || 'master'})`;
+            if (btn) {
+                btn.classList.remove('update-available');
+                btn.title = `Running latest version (${data.current_commit || branch})`;
+            }
         } else if (data.behind_count > 0 || !data.is_up_to_date) {
             const count = data.behind_count || 1;
             badge.style.display = 'inline-flex';
             badge.className = 'badge badge-danger';
             badge.textContent = `${count} new`;
-            if (btn) btn.title = `${count} new update(s) available on GitHub (${data.current_commit || '?'} -> ${data.latest_commit || 'latest'})`;
+            if (btn) {
+                btn.classList.add('update-available');
+                btn.title = `${count} new update(s) available on GitHub (${data.current_commit || '?'} -> ${data.latest_commit || 'latest'})`;
+            }
+            if (notifyIfNew && data.latest_commit && lastNotifiedUpdateCommit !== data.latest_commit) {
+                lastNotifiedUpdateCommit = data.latest_commit;
+                showToast(`Update available (${count} new commit${count > 1 ? 's' : ''}: ${data.latest_commit})`, 'info');
+            }
         } else {
             badge.style.display = 'none';
+            if (btn) btn.classList.remove('update-available');
         }
     }
 
@@ -7402,7 +7428,7 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
                 await enrichVersionWithBrowserFetch(data);
             }
 
-            updateHeaderBadgeUI(data);
+            updateHeaderBadgeUI(data, true);
         } catch (_) {}
     }
 
@@ -7416,12 +7442,12 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
             <div class="loading-state">
                 <span class="spinner" style="width:28px; height:28px;"></span>
                 <div style="font-weight:600; color:var(--text-primary); margin-top:8px;">Checking GitHub repository...</div>
-                <div class="subtitle">Comparing local commit with chernandezweb/iptv-proxy</div>
+                <div class="subtitle">Comparing local commit with ${UPDATE_REPO_SLUG} (${UPDATE_BRANCH})</div>
             </div>
         `;
 
         try {
-            const res = await fetch('/admin/api/version', { cache: 'no-store' });
+            const res = await fetch('/admin/api/version?refresh=1', { cache: 'no-store' });
             if (!res.ok) throw new Error('Failed to fetch version info');
             const data = await res.json();
             currentVersionInfo = data;
@@ -7431,14 +7457,27 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
                 await enrichVersionWithBrowserFetch(data);
             }
 
-            updateHeaderBadgeUI(data);
+            updateHeaderBadgeUI(data, false);
 
-            const isUpToDate = !!data.is_up_to_date;
+            const repoSlug = data.repo || UPDATE_REPO_SLUG;
+            const branchName = data.branch || UPDATE_BRANCH;
+            const checkFailed = !!data.check_failed || !data.latest_commit;
+            const isUpToDate = !checkFailed && !!data.is_up_to_date;
             const pendingList = Array.isArray(data.pending_commits) ? data.pending_commits : [];
             const behindCount = data.behind_count || pendingList.length || 0;
 
             let changelogHtml = '';
-            if (!isUpToDate && pendingList.length > 0) {
+            if (checkFailed) {
+                changelogHtml = `
+                    <div class="status-callout error" style="margin-top:0; margin-bottom:var(--space-4); display:flex; align-items:center; gap:12px;">
+                        <span style="color:var(--danger); display:inline-flex;">${icon('alert-triangle', 20)}</span>
+                        <div>
+                            <strong>Unable to fetch latest commit from GitHub</strong><br>
+                            <span class="help-text">${escapeHtml(data.error || 'GitHub API is temporarily unreachable or rate-limited. Retry in a moment.')}</span>
+                        </div>
+                    </div>
+                `;
+            } else if (!isUpToDate && pendingList.length > 0) {
                 changelogHtml = `
                     <div style="margin-bottom:var(--space-4);">
                         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
@@ -7449,7 +7488,7 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
                             ${pendingList.map(c => `
                                 <div style="padding:8px 4px; border-bottom:1px solid var(--border-divider); font-size:var(--text-secondary);">
                                     <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:3px;">
-                                        <a href="https://github.com/chernandezweb/iptv-proxy/commit/${encodeURIComponent(c.sha)}" target="_blank" rel="noopener" class="mono" style="font-weight:600; font-size:var(--text-label);">
+                                        <a href="https://github.com/${repoSlug}/commit/${encodeURIComponent(c.sha)}" target="_blank" rel="noopener" class="mono" style="font-weight:600; font-size:var(--text-label);">
                                             #${escapeHtml(c.sha)}
                                         </a>
                                         ${c.date ? `<span class="help-text">${new Date(c.date).toLocaleDateString(undefined, {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'})}</span>` : ''}
@@ -7468,11 +7507,17 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
                         <span style="color:var(--success); display:inline-flex;">${icon('check-circle-2', 22)}</span>
                         <div>
                             <strong>Your proxy is running the latest version!</strong><br>
-                            <span class="help-text">You are up to date with the master branch.</span>
+                            <span class="help-text">You are up to date with the <code>${escapeHtml(branchName)}</code> branch.</span>
                         </div>
                     </div>
                 `;
             }
+
+            const statusPillHtml = checkFailed
+                ? `<span class="url-pill offline">${icon('alert-triangle', 13)} Check failed</span>`
+                : (isUpToDate
+                    ? `<span class="url-pill online">${icon('check', 13)} Up to date</span>`
+                    : `<span class="url-pill offline">${behindCount} update${behindCount > 1 ? 's' : ''} available</span>`);
 
             body.innerHTML = `
                 <div class="neu-inset-box" style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; margin-bottom:var(--space-4);">
@@ -7484,16 +7529,13 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
                     </div>
                     <div style="color:var(--text-muted);">${icon('chevron-right', 18)}</div>
                     <div>
-                        <div class="pipeline-label">Latest on GitHub</div>
+                        <div class="pipeline-label">Latest on GitHub (${escapeHtml(branchName)})</div>
                         <div class="mono" style="font-weight:600; color:var(--color-primary-text); margin-top:4px;">
-                            Commit <code>${escapeHtml(data.latest_commit || 'master')}</code>
+                            Commit <code>${escapeHtml(data.latest_commit || 'unavailable')}</code>
                         </div>
                     </div>
                     <div>
-                        ${isUpToDate
-                            ? `<span class="url-pill online">${icon('check', 13)} Up to date</span>`
-                            : `<span class="url-pill offline">${behindCount} update${behindCount > 1 ? 's' : ''} available</span>`
-                        }
+                        ${statusPillHtml}
                     </div>
                 </div>
 
@@ -7501,9 +7543,9 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
                     <div style="display:flex; align-items:center; gap:8px; color:var(--text-secondary);">
                         ${icon('globe', 15)}
                         <span>Source Repository:</span>
-                        <a href="https://github.com/chernandezweb/iptv-proxy" target="_blank" rel="noopener" style="font-weight:600;">chernandezweb/iptv-proxy</a>
+                        <a href="https://github.com/${repoSlug}" target="_blank" rel="noopener" style="font-weight:600;">${escapeHtml(repoSlug)}</a>
                     </div>
-                    <a href="https://github.com/chernandezweb/iptv-proxy/commits/master" target="_blank" rel="noopener" class="help-text">Commit History</a>
+                    <a href="https://github.com/${repoSlug}/commits/${encodeURIComponent(branchName)}" target="_blank" rel="noopener" class="help-text">Commit History</a>
                 </div>
 
                 ${changelogHtml}

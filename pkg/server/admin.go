@@ -2098,6 +2098,14 @@ func (c *Config) adminGetGluetunLogs(ctx *gin.Context) {
 	})
 }
 
+const (
+	githubRepoOwner  = "RussA10"
+	githubRepoName   = "IPTV-PROXY"
+	githubRepoSlug   = githubRepoOwner + "/" + githubRepoName
+	githubRepoBranch = "main"
+	defaultUpdateCmd = "cd ~/iptv-proxy && git pull origin main && docker compose up -d --build"
+)
+
 type CommitSummary struct {
 	SHA     string `json:"sha"`
 	Message string `json:"message"`
@@ -2119,17 +2127,19 @@ func getCurrentCommit() string {
 			return s[:7]
 		}
 	}
-	// 3. Check host-mounted repo paths
-	for _, p := range []string{"/host/root/iptv-proxy", "/host/home/iptv-proxy"} {
-		gitRef := filepath.Join(p, ".git", "refs", "heads", "master")
-		if data, err := ioutil.ReadFile(gitRef); err == nil {
-			s := strings.TrimSpace(string(data))
-			if len(s) >= 7 {
-				return s[:7]
+	// 3. Check local and host-mounted repo paths (main first, then master fallback)
+	for _, p := range []string{".", "/host/root/iptv-proxy", "/host/root/IPTV-PROXY", "/host/home/iptv-proxy", "/host/home/IPTV-PROXY"} {
+		for _, branch := range []string{githubRepoBranch, "master"} {
+			gitRef := filepath.Join(p, ".git", "refs", "heads", branch)
+			if data, err := ioutil.ReadFile(gitRef); err == nil {
+				s := strings.TrimSpace(string(data))
+				if len(s) >= 7 {
+					return s[:7]
+				}
 			}
 		}
 	}
-	return "c08aa74" // Fallback to current build
+	return "unknown"
 }
 
 var (
@@ -2157,18 +2167,19 @@ type atomFeed struct {
 	} `xml:"entry"`
 }
 
-func fetchLatestGitHubCommits() []ghCommitItem {
+func fetchLatestGitHubCommits(forceRefresh bool) []ghCommitItem {
 	ghCacheLock.Lock()
 	defer ghCacheLock.Unlock()
 
-	if time.Since(ghCacheTime) < 90*time.Second && len(ghCachedList) > 0 {
+	if !forceRefresh && time.Since(ghCacheTime) < 90*time.Second && len(ghCachedList) > 0 {
 		return ghCachedList
 	}
 
 	client := &http.Client{Timeout: 6 * time.Second}
 
-	// 1. Try GitHub REST API
-	req, _ := http.NewRequest("GET", "https://api.github.com/repos/chernandezweb/iptv-proxy/commits?per_page=15", nil)
+	// 1. Try GitHub REST API on main branch
+	apiURL := fmt.Sprintf("https://api.github.com/repos/%s/commits?sha=%s&per_page=15", githubRepoSlug, githubRepoBranch)
+	req, _ := http.NewRequest("GET", apiURL, nil)
 	req.Header.Set("User-Agent", "iptv-proxy")
 	req.Header.Set("Accept", "application/vnd.github.v3+json")
 
@@ -2186,7 +2197,8 @@ func fetchLatestGitHubCommits() []ghCommitItem {
 	}
 
 	// 2. If REST API fails (e.g. Rate Limited HTTP 403 or network issue), fallback to GitHub Atom feed (rate-limit free!)
-	atomReq, _ := http.NewRequest("GET", "https://github.com/chernandezweb/iptv-proxy/commits/master.atom", nil)
+	atomURL := fmt.Sprintf("https://github.com/%s/commits/%s.atom", githubRepoSlug, githubRepoBranch)
+	atomReq, _ := http.NewRequest("GET", atomURL, nil)
 	atomReq.Header.Set("User-Agent", "iptv-proxy")
 	if atomResp, err := client.Do(atomReq); err == nil {
 		defer atomResp.Body.Close()
@@ -2231,12 +2243,15 @@ func fetchLatestGitHubCommits() []ghCommitItem {
 }
 
 func (c *Config) adminGetVersion(ctx *gin.Context) {
-	ghList := fetchLatestGitHubCommits()
+	forceRefresh := ctx.Query("refresh") == "1" || ctx.Query("refresh") == "true"
+	ghList := fetchLatestGitHubCommits(forceRefresh)
 	currentCommit := getCurrentCommit()
 
 	if len(ghList) == 0 {
 		ctx.JSON(http.StatusOK, gin.H{
 			"boot_time":       serverStartTime,
+			"repo":            githubRepoSlug,
+			"branch":          githubRepoBranch,
 			"current_commit":  currentCommit,
 			"latest_commit":   "",
 			"latest_message":  "",
@@ -2246,7 +2261,7 @@ func (c *Config) adminGetVersion(ctx *gin.Context) {
 			"is_up_to_date":   false,
 			"check_failed":    true,
 			"error":           "Unable to reach GitHub. Please check server internet connectivity or retry shortly.",
-			"update_command":  "cd ~/iptv-proxy && git pull origin master && docker compose up -d --build",
+			"update_command":  defaultUpdateCmd,
 			"docker_socket":   dockerSocketExists(),
 		})
 		return
@@ -2316,6 +2331,8 @@ func (c *Config) adminGetVersion(ctx *gin.Context) {
 
 	ctx.JSON(http.StatusOK, gin.H{
 		"boot_time":       serverStartTime,
+		"repo":            githubRepoSlug,
+		"branch":          githubRepoBranch,
 		"current_commit":  currentCommit,
 		"latest_commit":   latestCommit,
 		"latest_message":  latestMessage,
@@ -2324,7 +2341,7 @@ func (c *Config) adminGetVersion(ctx *gin.Context) {
 		"behind_count":    len(pendingCommits),
 		"is_up_to_date":   isUpToDate,
 		"check_failed":    false,
-		"update_command":  "cd ~/iptv-proxy && git pull origin master && docker compose up -d --build",
+		"update_command":  defaultUpdateCmd,
 		"docker_socket":   dockerSocketExists(),
 	})
 }
@@ -2400,7 +2417,7 @@ func (c *Config) adminTriggerUpdate(ctx *gin.Context) {
 		ctx.JSON(http.StatusOK, gin.H{
 			"supported": false,
 			"error":     "Docker socket (/var/run/docker.sock) is not mounted into container. Add '/var/run/docker.sock:/var/run/docker.sock' to volumes in docker-compose.yml to enable 1-click update.",
-			"command":   "cd ~/iptv-proxy && git pull origin master && docker compose up -d --build",
+			"command":   defaultUpdateCmd,
 		})
 		return
 	}
@@ -2473,8 +2490,11 @@ func (c *Config) adminTriggerUpdate(ctx *gin.Context) {
 
 	repoCandidates = append(repoCandidates,
 		"/root/iptv-proxy",
+		"/root/IPTV-PROXY",
 		"~/iptv-proxy",
+		"~/IPTV-PROXY",
 		"/home/*/iptv-proxy",
+		"/home/*/IPTV-PROXY",
 		"/var/www/iptv-proxy",
 		"/opt/iptv-proxy",
 	)
@@ -2491,9 +2511,10 @@ for p in %s; do
     echo "[updater] Found repository at $p"
     git config --global --add safe.directory "$p" 2>/dev/null || true
     echo "[updater] Fetching latest changes from origin..."
-    git fetch origin master 2>&1 || git fetch origin 2>&1 || true
+    git fetch origin main 2>&1 || git fetch origin 2>&1 || true
     echo "[updater] Updating repository to latest commit..."
-    git reset --hard origin/master 2>&1 || git pull origin master 2>&1 || true
+    git checkout main 2>&1 || true
+    git reset --hard origin/main 2>&1 || git pull origin main 2>&1 || true
     if [ -d "$p/data" ]; then
       git rev-parse HEAD > "$p/data/commit.txt" 2>/dev/null || true
     fi
@@ -2546,7 +2567,7 @@ fi`, strconv.Quote(script), strconv.Quote(script), strconv.Quote(script), strcon
 		ctx.JSON(http.StatusInternalServerError, gin.H{
 			"supported": false,
 			"error":     "Failed to contact Docker socket: " + err.Error(),
-			"command":   "cd ~/iptv-proxy && git pull origin master && docker compose up -d --build",
+			"command":   defaultUpdateCmd,
 		})
 		return
 	}
@@ -2576,7 +2597,7 @@ fi`, strconv.Quote(script), strconv.Quote(script), strconv.Quote(script), strcon
 		ctx.JSON(http.StatusInternalServerError, gin.H{
 			"supported": false,
 			"error":     fmt.Sprintf("Docker returned HTTP %d: %s", resp.StatusCode, string(respBody)),
-			"command":   "cd ~/iptv-proxy && git pull origin master && docker compose up -d --build",
+			"command":   defaultUpdateCmd,
 		})
 		return
 	}
@@ -2588,7 +2609,7 @@ fi`, strconv.Quote(script), strconv.Quote(script), strconv.Quote(script), strcon
 		ctx.JSON(http.StatusInternalServerError, gin.H{
 			"supported": false,
 			"error":     "Failed parsing container ID from Docker response",
-			"command":   "cd ~/iptv-proxy && git pull origin master && docker compose up -d --build",
+			"command":   defaultUpdateCmd,
 		})
 		return
 	}
@@ -2599,7 +2620,7 @@ fi`, strconv.Quote(script), strconv.Quote(script), strconv.Quote(script), strcon
 		ctx.JSON(http.StatusInternalServerError, gin.H{
 			"supported": false,
 			"error":     "Created updater container but failed to start it",
-			"command":   "cd ~/iptv-proxy && git pull origin master && docker compose up -d --build",
+			"command":   defaultUpdateCmd,
 		})
 		return
 	}
