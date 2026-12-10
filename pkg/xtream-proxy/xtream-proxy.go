@@ -19,6 +19,7 @@
 package xtreamproxy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -373,7 +374,9 @@ func (c *Client) Action(config *config.ProxyConfig, action string, q url.Values)
 			}
 
 			var generic interface{}
-			if jerr := json.Unmarshal(body, &generic); jerr != nil {
+			dec := json.NewDecoder(bytes.NewReader(body))
+			dec.UseNumber()
+			if jerr := dec.Decode(&generic); jerr != nil {
 				log.Printf("[xtream-proxy] Error unmarshalling raw VOD info JSON: %v", jerr)
 				return
 			}
@@ -683,7 +686,9 @@ func (c *Client) fetchRawSeriesInfo(seriesID string) (interface{}, error) {
 	}
 
 	var generic interface{}
-	if err := json.Unmarshal(body, &generic); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	if err := dec.Decode(&generic); err != nil {
 		return nil, err
 	}
 
