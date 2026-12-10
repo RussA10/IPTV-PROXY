@@ -21,6 +21,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"io/ioutil"
@@ -130,6 +131,7 @@ type Config struct {
 	streamTypedRoutingMap map[string]StreamRoutingTarget
 	streamRoutingLock     sync.RWMutex
 	vodMetadataTried      sync.Map
+	seriesCacheSaveMu     sync.Mutex
 
 	dataDir       string
 	adminAuthPath string
@@ -196,6 +198,7 @@ func NewServer(cfgData *config.ProxyConfig) (*Config, error) {
 	adminAuthPath := filepath.Join(dataDir, "admin.json")
 	cfg.dataDir = dataDir
 	cfg.adminAuthPath = adminAuthPath
+	cfg.loadSeriesMetadataCache()
 	log.Printf("[iptv-proxy] Storage directory configured: %s (filters: %s, provider: %s, users: %s, admin: %s)", dataDir, filtersPath, providerPath, usersPath, adminAuthPath)
 	cfg.ProxyConfig.Filters = config.NewFilters(filtersPath)
 	cfg.ProxyConfig.Provider = config.NewProvider(providerPath, config.ProviderData{
@@ -645,17 +648,19 @@ func (c *Config) RegisterStreamTarget(virtualID string, target StreamRoutingTarg
 	if c.streamTypedRoutingMap == nil {
 		c.streamTypedRoutingMap = make(map[string]StreamRoutingTarget)
 	}
-	if target.StreamType != "" {
-		typedKey := target.StreamType + ":" + virtualID
+	typedTarget := target
+	if typedTarget.StreamType != "" {
+		typedKey := typedTarget.StreamType + ":" + virtualID
 		if existing, ok := c.streamTypedRoutingMap[typedKey]; ok {
-			target = mergeStreamRoutingTarget(existing, target)
+			typedTarget = mergeStreamRoutingTarget(existing, typedTarget)
 		}
-		c.streamTypedRoutingMap[typedKey] = target
+		c.streamTypedRoutingMap[typedKey] = typedTarget
 	}
+	untypedTarget := typedTarget
 	if existing, ok := c.streamRoutingMap[virtualID]; ok {
-		target = mergeStreamRoutingTarget(existing, target)
+		untypedTarget = mergeStreamRoutingTarget(existing, untypedTarget)
 	}
-	c.streamRoutingMap[virtualID] = target
+	c.streamRoutingMap[virtualID] = untypedTarget
 	c.streamRoutingLock.Unlock()
 }
 
@@ -672,19 +677,123 @@ func (c *Config) RegisterStreamTargetsBatch(targets map[string]StreamRoutingTarg
 		c.streamTypedRoutingMap = make(map[string]StreamRoutingTarget, len(targets))
 	}
 	for k, v := range targets {
-		if v.StreamType != "" {
-			typedKey := v.StreamType + ":" + k
+		typedTarget := v
+		if typedTarget.StreamType != "" {
+			typedKey := typedTarget.StreamType + ":" + k
 			if existing, ok := c.streamTypedRoutingMap[typedKey]; ok {
-				v = mergeStreamRoutingTarget(existing, v)
+				typedTarget = mergeStreamRoutingTarget(existing, typedTarget)
 			}
-			c.streamTypedRoutingMap[typedKey] = v
+			c.streamTypedRoutingMap[typedKey] = typedTarget
 		}
+		untypedTarget := typedTarget
 		if existing, ok := c.streamRoutingMap[k]; ok {
-			v = mergeStreamRoutingTarget(existing, v)
+			untypedTarget = mergeStreamRoutingTarget(existing, untypedTarget)
 		}
-		c.streamRoutingMap[k] = v
+		c.streamRoutingMap[k] = untypedTarget
 	}
 	c.streamRoutingLock.Unlock()
+}
+
+const maxPersistedSeriesEpisodes = 25000
+
+func (c *Config) seriesMetadataCachePath() string {
+	if c == nil || c.dataDir == "" {
+		return ""
+	}
+	return filepath.Join(c.dataDir, "series_metadata_cache.json")
+}
+
+func (c *Config) loadSeriesMetadataCache() {
+	cachePath := c.seriesMetadataCachePath()
+	if cachePath == "" {
+		return
+	}
+	data, err := ioutil.ReadFile(cachePath)
+	if err != nil {
+		return
+	}
+	var cached map[string]StreamRoutingTarget
+	if err := json.Unmarshal(data, &cached); err != nil || len(cached) == 0 {
+		return
+	}
+	batch := make(map[string]StreamRoutingTarget, len(cached))
+	for epID, target := range cached {
+		epID = strings.TrimSpace(epID)
+		if epID == "" {
+			continue
+		}
+		if target.VirtualID == "" {
+			target.VirtualID = epID
+		}
+		if target.OriginalID == "" {
+			target.OriginalID = epID
+		}
+		if target.StreamType == "" {
+			target.StreamType = "series_episode"
+		}
+		batch[epID] = target
+	}
+	if len(batch) > 0 {
+		c.RegisterStreamTargetsBatch(batch)
+		log.Printf("[iptv-proxy] Loaded %d cached series episode metadata entries from %s", len(batch), cachePath)
+	}
+}
+
+func (c *Config) saveSeriesMetadataCache() error {
+	cachePath := c.seriesMetadataCachePath()
+	if cachePath == "" {
+		return nil
+	}
+	c.seriesCacheSaveMu.Lock()
+	defer c.seriesCacheSaveMu.Unlock()
+
+	c.streamRoutingLock.RLock()
+	snapshot := make(map[string]StreamRoutingTarget)
+	for typedKey, target := range c.streamTypedRoutingMap {
+		if !strings.HasPrefix(typedKey, "series_episode:") {
+			continue
+		}
+		epID := strings.TrimPrefix(typedKey, "series_episode:")
+		if epID == "" {
+			continue
+		}
+		if target.SeriesName == "" && target.Name == "" && target.EpisodeTitle == "" && target.Icon == "" {
+			continue
+		}
+		snapshot[epID] = target
+		if len(snapshot) >= maxPersistedSeriesEpisodes {
+			break
+		}
+	}
+	c.streamRoutingLock.RUnlock()
+
+	if len(snapshot) == 0 {
+		return nil
+	}
+	payload, err := json.Marshal(snapshot)
+	if err != nil {
+		return err
+	}
+	tmpPath := cachePath + ".tmp"
+	if err := ioutil.WriteFile(tmpPath, payload, 0644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, cachePath); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
+}
+
+func (c *Config) saveSeriesMetadataCacheAsync() {
+	if c == nil || c.dataDir == "" {
+		return
+	}
+	go func() {
+		if err := c.saveSeriesMetadataCache(); err != nil {
+			log.Printf("[iptv-proxy] Warning: failed to persist series metadata cache: %v", err)
+		}
+	}()
 }
 
 // LookupStreamMetadata looks up stored channel metadata (Name, EPGChannelID, etc.) for a stream ID.

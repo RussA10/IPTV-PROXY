@@ -397,6 +397,12 @@
             flex-wrap: wrap;
         }
 
+        .header-actions-primary,
+        .header-actions-secondary,
+        .header-utility-btns {
+            display: contents;
+        }
+
         /* Global Theme Switcher */
         .theme-switcher {
             display: inline-flex;
@@ -2688,18 +2694,82 @@
 
             .header-actions {
                 width: 100%;
-                justify-content: flex-start;
+                flex-direction: column;
+                align-items: stretch;
+                gap: var(--space-3);
+            }
+
+            .header-actions-primary {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                width: 100%;
+                gap: var(--space-2);
+                flex-wrap: wrap;
+            }
+
+            .header-actions-primary .theme-switcher {
+                margin-left: auto;
+            }
+
+            .header-actions-secondary {
+                display: flex;
+                align-items: center;
+                justify-content: flex-end;
+                width: 100%;
+                gap: var(--space-2);
+                flex-wrap: wrap;
+            }
+
+            .header-utility-btns {
+                display: inline-flex;
+                align-items: center;
+                justify-content: flex-end;
+                gap: var(--space-2);
+                margin-left: auto;
+            }
+
+            #saveFiltersBtn {
+                order: -1;
+                margin-right: auto;
             }
 
             .nav-bar {
                 border-radius: var(--radius-lg);
+                padding: var(--space-2);
+            }
+
+            .tabs-scroll-track {
+                display: grid;
+                grid-template-columns: repeat(6, minmax(0, 1fr));
+                gap: 6px;
+                overflow-x: visible;
+                padding: 4px;
             }
 
             .tab {
-                padding: 8px 12px;
+                padding: 8px 6px;
                 font-size: var(--text-label);
                 min-height: 54px;
-                flex: 0 0 auto;
+                min-width: 0;
+                width: 100%;
+                flex: initial;
+                column-gap: 5px;
+                row-gap: 5px;
+            }
+
+            #tab-provider,
+            #tab-users,
+            #tab-streams,
+            #tab-live,
+            #tab-vod,
+            #tab-series {
+                grid-column: span 2;
+            }
+
+            #tab-vpn,
+            #tab-logs {
+                grid-column: span 3;
             }
 
             .tab .badge {
@@ -2709,7 +2779,11 @@
             }
 
             .nav-divider {
-                display: none;
+                display: block;
+                grid-column: 1 / -1;
+                width: 100%;
+                height: 1px;
+                margin: 2px 0;
             }
 
             .tab-content {
@@ -2781,6 +2855,26 @@
             }
         }
 
+        @media (max-width: 420px) {
+            .app-header .status-badge {
+                padding: 5px 10px;
+                font-size: 0.72rem;
+            }
+
+            .theme-btn {
+                padding: 5px 8px;
+                gap: 4px;
+            }
+        }
+
+        @media (max-width: 360px) {
+            .tab {
+                padding: 7px 4px;
+                font-size: 0.7rem;
+                column-gap: 4px;
+            }
+        }
+
         @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after {
                 animation-duration: 0.01ms !important;
@@ -2805,42 +2899,48 @@
             </div>
         </div>
         <div class="header-actions">
-            <div id="statusBadge" class="status-badge loading">
-                <span class="status-dot"></span>
-                <span id="statusText">Checking...</span>
+            <div class="header-actions-primary">
+                <div id="statusBadge" class="status-badge loading">
+                    <span class="status-dot"></span>
+                    <span id="statusText">Checking...</span>
+                </div>
+
+                <!-- Global Theme Switcher (Single Source of Truth) -->
+                <div class="theme-switcher" id="themeSwitcher" role="group" aria-label="Theme mode">
+                    <button type="button" class="theme-btn" data-theme-choice="light" onclick="ThemeManager.setMode('light')" title="Light Mode">
+                        <i data-icon="sun" data-size="14"></i>
+                        <span>Light</span>
+                    </button>
+                    <button type="button" class="theme-btn" data-theme-choice="dark" onclick="ThemeManager.setMode('dark')" title="Dark Mode">
+                        <i data-icon="moon" data-size="14"></i>
+                        <span>Dark</span>
+                    </button>
+                    <button type="button" class="theme-btn" data-theme-choice="system" onclick="ThemeManager.setMode('system')" title="Match System Theme">
+                        <i data-icon="monitor" data-size="14"></i>
+                        <span>Auto</span>
+                    </button>
+                </div>
             </div>
 
-            <!-- Global Theme Switcher (Single Source of Truth) -->
-            <div class="theme-switcher" id="themeSwitcher" role="group" aria-label="Theme mode">
-                <button type="button" class="theme-btn" data-theme-choice="light" onclick="ThemeManager.setMode('light')" title="Light Mode">
-                    <i data-icon="sun" data-size="14"></i>
-                    <span>Light</span>
-                </button>
-                <button type="button" class="theme-btn" data-theme-choice="dark" onclick="ThemeManager.setMode('dark')" title="Dark Mode">
-                    <i data-icon="moon" data-size="14"></i>
-                    <span>Dark</span>
-                </button>
-                <button type="button" class="theme-btn" data-theme-choice="system" onclick="ThemeManager.setMode('system')" title="Match System Theme">
-                    <i data-icon="monitor" data-size="14"></i>
-                    <span>Auto</span>
+            <div class="header-actions-secondary">
+                <div class="header-utility-btns">
+                    <button type="button" class="btn btn-secondary btn-sm" id="updateHeaderBtn" onclick="openUpdateModal()" title="Check for updates from GitHub">
+                        <i data-icon="arrow-up-circle" data-size="15"></i>
+                        <span>Updates</span>
+                        <span id="updateHeaderBadge" class="badge" style="display:none;"></span>
+                    </button>
+
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="reloadAll()" title="Reload data from server">
+                        <i data-icon="refresh-cw" data-size="15"></i>
+                        <span>Refresh</span>
+                    </button>
+                </div>
+
+                <button type="button" class="btn btn-sm" id="saveFiltersBtn" onclick="saveFilters()" style="display: none;">
+                    <i data-icon="save" data-size="15"></i>
+                    <span>Save Filters</span>
                 </button>
             </div>
-
-            <button type="button" class="btn btn-secondary btn-sm" id="updateHeaderBtn" onclick="openUpdateModal()" title="Check for updates from GitHub">
-                <i data-icon="arrow-up-circle" data-size="15"></i>
-                <span>Updates</span>
-                <span id="updateHeaderBadge" class="badge" style="display:none;"></span>
-            </button>
-
-            <button type="button" class="btn btn-secondary btn-sm" onclick="reloadAll()" title="Reload data from server">
-                <i data-icon="refresh-cw" data-size="15"></i>
-                <span>Refresh</span>
-            </button>
-
-            <button type="button" class="btn btn-sm" id="saveFiltersBtn" onclick="saveFilters()" style="display: none;">
-                <i data-icon="save" data-size="15"></i>
-                <span>Save Filters</span>
-            </button>
         </div>
     </header>
 
@@ -6472,6 +6572,32 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         }
     }
 
+    function buildStreamMediaHtml(iconUrl, thumbClass, fallbackIconName) {
+        const raw = String(iconUrl || '').trim();
+        if (!raw) {
+            return `<span class="stream-media-fallback ${thumbClass}">${icon(fallbackIconName, 16)}</span>`;
+        }
+        const isHttpOnHttps = window.location.protocol === 'https:' && /^http:\/\//i.test(raw);
+        const proxied = `/admin/api/media-proxy?url=${encodeURIComponent(raw)}`;
+        const initialSrc = isHttpOnHttps ? proxied : raw;
+        const retryAttr = isHttpOnHttps ? '' : ` data-proxy-src="${escapeHtml(proxied)}"`;
+        return `<img class="stream-media-thumb ${thumbClass}" src="${escapeHtml(initialSrc)}"${retryAttr} alt="" loading="lazy" referrerpolicy="no-referrer" onerror="handleStreamMediaError(this)"><span class="stream-media-fallback ${thumbClass}" style="display:none;">${icon(fallbackIconName, 16)}</span>`;
+    }
+
+    function handleStreamMediaError(img) {
+        if (!img) return;
+        const proxySrc = img.getAttribute('data-proxy-src');
+        if (proxySrc && !img.dataset.proxyTried) {
+            img.dataset.proxyTried = '1';
+            img.src = proxySrc;
+            return;
+        }
+        img.style.display = 'none';
+        if (img.nextElementSibling) {
+            img.nextElementSibling.style.display = 'inline-flex';
+        }
+    }
+
     function renderStreams(relayEnabled) {
         const container = document.getElementById('streamsListContainer');
         const hasDirect = state.streams && state.streams.length > 0;
@@ -6565,9 +6691,7 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
                 const thumbClass = isPoster ? 'poster' : 'logo';
                 const typeLabel = streamType === 'movie' ? 'Movie' : (streamType === 'series' ? 'Series' : 'Live TV');
                 const fallbackIconName = streamType === 'movie' ? 'film' : (streamType === 'series' ? 'clapperboard' : 'tv');
-                const mediaHtml = s.icon
-                    ? `<img class="stream-media-thumb ${thumbClass}" src="${escapeHtml(s.icon)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='inline-flex';"><span class="stream-media-fallback ${thumbClass}" style="display:none;">${icon(fallbackIconName, 16)}</span>`
-                    : `<span class="stream-media-fallback ${thumbClass}">${icon(fallbackIconName, 16)}</span>`;
+                const mediaHtml = buildStreamMediaHtml(s.icon, thumbClass, fallbackIconName);
 
                 const primaryTitle = s.channel_name || s.stream_url || s.stream_id || 'Active Stream';
                 const subtitleHtml = s.program_title

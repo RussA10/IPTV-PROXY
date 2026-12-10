@@ -108,6 +108,7 @@ func (c *Config) adminRoutes(r *gin.RouterGroup) {
 	admin.POST("/api/users", c.adminSaveUsers)
 	admin.DELETE("/api/users/:id", c.adminDeleteUser)
 	admin.GET("/api/streams", c.adminGetStreams)
+	admin.GET("/api/media-proxy", c.adminMediaProxy)
 	admin.GET("/api/stream-relay", c.adminGetStreamRelay)
 	admin.POST("/api/stream-relay", c.adminSaveStreamRelay)
 	admin.GET("/api/inspect", c.adminInspectStream)
@@ -906,6 +907,9 @@ func inferActiveStreamType(streamURL, metaType string) string {
 	case strings.HasPrefix(lower, "/live/"), strings.HasPrefix(lower, "/timeshift/"):
 		return "live"
 	}
+	if metaType == "series_episode" {
+		return "series"
+	}
 	if metaType != "" {
 		return metaType
 	}
@@ -1001,7 +1005,16 @@ func (c *Config) adminGetStreams(ctx *gin.Context) {
 			for _, sl := range slots {
 				dur := time.Since(sl.StartedAt).Truncate(time.Second).String()
 				urlType := inferActiveStreamType(sl.StreamURL, "")
-				meta, found := c.LookupStreamMetadataByType(urlType, sl.StreamID)
+				var meta StreamRoutingTarget
+				var found bool
+				if urlType == "series" {
+					meta, found = c.LookupStreamMetadataByType("series_episode", sl.StreamID)
+					if !found {
+						meta, found = c.LookupStreamMetadataByType("series", sl.StreamID)
+					}
+				} else {
+					meta, found = c.LookupStreamMetadataByType(urlType, sl.StreamID)
+				}
 				if !found {
 					meta, _ = c.LookupStreamMetadata(sl.StreamID)
 				}
@@ -1031,6 +1044,10 @@ func (c *Config) adminGetStreams(ctx *gin.Context) {
 						channelName = meta.SeriesName
 					}
 					programTitle = meta.EpisodeTitle
+					if channelName == "" && programTitle != "" {
+						channelName = programTitle
+						programTitle = ""
+					}
 				}
 
 				sessions = append(sessions, ActiveStreamSession{
@@ -1074,6 +1091,85 @@ func (c *Config) adminGetStreams(ctx *gin.Context) {
 		"relay_enabled":       c.IsSharedStreamEnabled(),
 		"pass_original_ua":    c.IsPassOriginalUserAgent(),
 	})
+}
+
+func isPrivateOrLocalHost(host string) bool {
+	h := strings.TrimSpace(strings.ToLower(host))
+	if h == "" || h == "localhost" || strings.HasSuffix(h, ".localhost") || strings.HasSuffix(h, ".local") {
+		return true
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()
+	}
+	return false
+}
+
+func (c *Config) adminMediaProxy(ctx *gin.Context) {
+	rawURL := strings.TrimSpace(ctx.Query("url"))
+	if rawURL == "" {
+		ctx.Status(http.StatusBadRequest)
+		return
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
+		ctx.Status(http.StatusBadRequest)
+		return
+	}
+	if isPrivateOrLocalHost(parsed.Hostname()) {
+		ctx.Status(http.StatusForbidden)
+		return
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx.Request.Context(), 8*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, parsed.String(), nil)
+	if err != nil {
+		ctx.Status(http.StatusBadRequest)
+		return
+	}
+	ua := c.GetUpstreamUserAgent()
+	if ua == "" {
+		ua = "Mozilla/5.0"
+	}
+	req.Header.Set("User-Agent", ua)
+	req.Header.Set("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+
+	client := &http.Client{Timeout: 8 * time.Second}
+	if c.httpClient != nil && c.httpClient.Transport != nil {
+		client.Transport = c.httpClient.Transport
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		ctx.Status(http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		ctx.Status(http.StatusBadGateway)
+		return
+	}
+
+	const maxMediaBytes = 5 * 1024 * 1024
+	data, err := ioutil.ReadAll(io.LimitReader(resp.Body, maxMediaBytes+1))
+	if err != nil || len(data) == 0 || len(data) > maxMediaBytes {
+		ctx.Status(http.StatusBadGateway)
+		return
+	}
+
+	contentType := strings.TrimSpace(resp.Header.Get("Content-Type"))
+	if !strings.HasPrefix(strings.ToLower(contentType), "image/") {
+		detected := http.DetectContentType(data)
+		if !strings.HasPrefix(strings.ToLower(detected), "image/") {
+			ctx.Status(http.StatusUnsupportedMediaType)
+			return
+		}
+		contentType = detected
+	}
+
+	ctx.Header("Cache-Control", "public, max-age=3600")
+	ctx.Header("X-Content-Type-Options", "nosniff")
+	ctx.Data(http.StatusOK, contentType, data)
 }
 
 func (c *Config) adminGetStreamRelay(ctx *gin.Context) {
