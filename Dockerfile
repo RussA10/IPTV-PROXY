@@ -4,7 +4,7 @@ RUN apk add --no-cache ca-certificates git
 
 WORKDIR /go/src/github.com/pierre-emmanuelJ/iptv-proxy
 COPY . .
-RUN git rev-parse HEAD > /app_commit.txt 2>/dev/null || (test -f .git/refs/heads/master && cat .git/refs/heads/master > /app_commit.txt) || echo "latest" > /app_commit.txt
+RUN git rev-parse HEAD > /app_commit.txt 2>/dev/null || (test -f .git/refs/heads/main && cat .git/refs/heads/main > /app_commit.txt) || (test -f .git/refs/heads/master && cat .git/refs/heads/master > /app_commit.txt) || echo "latest" > /app_commit.txt
 RUN CGO_ENABLED=0 GOOS=linux go build -mod=vendor -ldflags="-s -w" -o iptv-proxy .
 
 FROM alpine:3
