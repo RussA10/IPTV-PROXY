@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -883,13 +884,113 @@ func (c *Config) adminDeleteUser(ctx *gin.Context) {
 }
 
 type ActiveStreamSession struct {
-	Username    string    `json:"username"`
-	IP          string    `json:"ip"`
-	StreamID    string    `json:"stream_id"`
-	StreamURL   string    `json:"stream_url"`
-	ChannelName string    `json:"channel_name,omitempty"`
-	StartedAt   time.Time `json:"started_at"`
-	Duration    string    `json:"duration"`
+	Username     string    `json:"username"`
+	IP           string    `json:"ip"`
+	StreamID     string    `json:"stream_id"`
+	StreamURL    string    `json:"stream_url"`
+	StreamType   string    `json:"stream_type,omitempty"`
+	ChannelName  string    `json:"channel_name,omitempty"`
+	ProgramTitle string    `json:"program_title,omitempty"`
+	Icon         string    `json:"icon,omitempty"`
+	StartedAt    time.Time `json:"started_at"`
+	Duration     string    `json:"duration"`
+}
+
+func inferActiveStreamType(streamURL, metaType string) string {
+	lower := strings.ToLower(strings.TrimSpace(streamURL))
+	switch {
+	case strings.HasPrefix(lower, "/movie/"):
+		return "movie"
+	case strings.HasPrefix(lower, "/series/"):
+		return "series"
+	case strings.HasPrefix(lower, "/live/"), strings.HasPrefix(lower, "/timeshift/"):
+		return "live"
+	}
+	if metaType != "" {
+		return metaType
+	}
+	return "live"
+}
+
+func cleanActiveStreamID(rawID string) string {
+	base := path.Base(strings.TrimSpace(rawID))
+	ext := path.Ext(base)
+	return strings.TrimSuffix(base, ext)
+}
+
+func (c *Config) resolveLiveSessionEPG(streamID string, meta StreamRoutingTarget) (string, string) {
+	if c == nil || c.epgEnricher == nil {
+		return "", ""
+	}
+	cleanID := cleanActiveStreamID(streamID)
+	origID := meta.OriginalID
+	if origID == "" {
+		origID = cleanID
+	}
+	virtualID := meta.VirtualID
+	if virtualID == "" {
+		virtualID = cleanID
+	}
+	epgID := c.epgEnricher.ResolveChannelEPGIDForIDs(origID, virtualID, meta.Name, meta.EPGChannelID, meta.CategoryGroup)
+	sourceID := c.epgEnricher.GetCustomMappingSourceForIDs(origID, virtualID, meta.Name)
+	progs := c.epgEnricher.LookupProgrammesFromSource(meta.Name, epgID, sourceID)
+	if len(progs) == 0 && sourceID != "" {
+		progs = c.epgEnricher.LookupProgrammes(meta.Name, epgID)
+	}
+	now := time.Now()
+	title := ""
+	for i := range progs {
+		p := progs[i]
+		if !now.Before(p.Start) && now.Before(p.End) && !IsPlaceholderEPGTitle(p.Title) {
+			title = strings.TrimSpace(p.Title)
+			break
+		}
+	}
+	icon := ""
+	if meta.Icon == "" && epgID != "" {
+		icon = c.epgEnricher.GetChannelIcon(epgID)
+	}
+	return title, icon
+}
+
+func (c *Config) resolveMovieSessionMetadataFallback(streamID string, meta StreamRoutingTarget) StreamRoutingTarget {
+	cleanID := cleanActiveStreamID(streamID)
+	if cleanID == "" {
+		return meta
+	}
+	if _, alreadyTried := c.vodMetadataTried.LoadOrStore(cleanID, true); alreadyTried {
+		return meta
+	}
+	targetProv, origID := c.ResolveTargetStream("movie", cleanID)
+	origClean := cleanActiveStreamID(origID)
+	if origClean == "" {
+		return meta
+	}
+	client, err := getClientForProvider(targetProv)
+	if err != nil {
+		return meta
+	}
+	q := url.Values{}
+	q.Set("vod_id", origClean)
+	resp, _, err := client.Action(c.ProxyConfig, "get_vod_info", q)
+	if err != nil {
+		return meta
+	}
+	movieName, movieIcon := extractVODInfoMetadata(resp)
+	if movieName != "" || movieIcon != "" {
+		meta.ProviderIndex = c.FindProviderIndex(targetProv)
+		meta.VirtualID = cleanID
+		meta.OriginalID = origClean
+		meta.StreamType = "movie"
+		if movieName != "" {
+			meta.Name = movieName
+		}
+		if movieIcon != "" {
+			meta.Icon = movieIcon
+		}
+		c.RegisterStreamTarget(cleanID, meta)
+	}
+	return meta
 }
 
 func (c *Config) adminGetStreams(ctx *gin.Context) {
@@ -899,15 +1000,50 @@ func (c *Config) adminGetStreams(ctx *gin.Context) {
 		for user, slots := range allSlots {
 			for _, sl := range slots {
 				dur := time.Since(sl.StartedAt).Truncate(time.Second).String()
-				meta, _ := c.LookupStreamMetadata(sl.StreamID)
+				urlType := inferActiveStreamType(sl.StreamURL, "")
+				meta, found := c.LookupStreamMetadataByType(urlType, sl.StreamID)
+				if !found {
+					meta, _ = c.LookupStreamMetadata(sl.StreamID)
+				}
+				streamType := inferActiveStreamType(sl.StreamURL, meta.StreamType)
+				if streamType == "live" && meta.Name == "" {
+					c.EnsureLiveStreamMetadataLoaded()
+					if refreshed, ok := c.LookupStreamMetadataByType("live", sl.StreamID); ok {
+						meta = refreshed
+					}
+				} else if streamType == "movie" && (meta.Name == "" || meta.Icon == "") {
+					meta = c.resolveMovieSessionMetadataFallback(sl.StreamID, meta)
+				}
+
+				channelName := meta.Name
+				programTitle := ""
+				icon := meta.Icon
+
+				switch streamType {
+				case "live":
+					epgTitle, epgIcon := c.resolveLiveSessionEPG(sl.StreamID, meta)
+					programTitle = epgTitle
+					if icon == "" {
+						icon = epgIcon
+					}
+				case "series":
+					if meta.SeriesName != "" {
+						channelName = meta.SeriesName
+					}
+					programTitle = meta.EpisodeTitle
+				}
+
 				sessions = append(sessions, ActiveStreamSession{
-					Username:    user,
-					IP:          sl.IP,
-					StreamID:    sl.StreamID,
-					StreamURL:   sl.StreamURL,
-					ChannelName: meta.Name,
-					StartedAt:   sl.StartedAt,
-					Duration:    dur,
+					Username:     user,
+					IP:           sl.IP,
+					StreamID:     sl.StreamID,
+					StreamURL:    sl.StreamURL,
+					StreamType:   streamType,
+					ChannelName:  channelName,
+					ProgramTitle: programTitle,
+					Icon:         icon,
+					StartedAt:    sl.StartedAt,
+					Duration:     dur,
 				})
 			}
 		}

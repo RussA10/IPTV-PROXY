@@ -96,6 +96,9 @@ type StreamRoutingTarget struct {
 	OriginalID    string
 	StreamType    string // "live", "movie", "series"
 	Name          string
+	Icon          string // channel logo (live), movie poster (movie), or series cover (series)
+	SeriesName    string // series title for series/episode entries
+	EpisodeTitle  string // formatted episode label (e.g. "S01E04 · Pilot") for series episodes
 	EPGChannelID  string
 	CategoryGroup string
 }
@@ -123,8 +126,10 @@ type Config struct {
 	httpClient       *http.Client
 	baseStreamURL    *url.URL
 
-	streamRoutingMap  map[string]StreamRoutingTarget
-	streamRoutingLock sync.RWMutex
+	streamRoutingMap      map[string]StreamRoutingTarget
+	streamTypedRoutingMap map[string]StreamRoutingTarget
+	streamRoutingLock     sync.RWMutex
+	vodMetadataTried      sync.Map
 
 	dataDir       string
 	adminAuthPath string
@@ -172,6 +177,7 @@ func NewServer(cfgData *config.ProxyConfig) (*Config, error) {
 	cfg.chunkCache = newChunkCache(15 * time.Second)
 	cfg.streamHub = newStreamHub()
 	cfg.streamRoutingMap = make(map[string]StreamRoutingTarget)
+	cfg.streamTypedRoutingMap = make(map[string]StreamRoutingTarget)
 	StartTempFileJanitor(context.Background(), 1*time.Hour)
 	dataDir := os.Getenv("DATA_DIR")
 	if dataDir == "" {
@@ -602,6 +608,31 @@ func (c *Config) ReplaceBaseURL(targetURL *url.URL, newBaseURL string) (*url.URL
 	return &res, nil
 }
 
+func mergeStreamRoutingTarget(existing, incoming StreamRoutingTarget) StreamRoutingTarget {
+	if existing.StreamType != "" && incoming.StreamType != "" && existing.StreamType != incoming.StreamType {
+		return incoming
+	}
+	if incoming.CategoryGroup == "" {
+		incoming.CategoryGroup = existing.CategoryGroup
+	}
+	if incoming.Name == "" {
+		incoming.Name = existing.Name
+	}
+	if incoming.Icon == "" {
+		incoming.Icon = existing.Icon
+	}
+	if incoming.SeriesName == "" {
+		incoming.SeriesName = existing.SeriesName
+	}
+	if incoming.EpisodeTitle == "" {
+		incoming.EpisodeTitle = existing.EpisodeTitle
+	}
+	if incoming.EPGChannelID == "" {
+		incoming.EPGChannelID = existing.EPGChannelID
+	}
+	return incoming
+}
+
 // RegisterStreamTarget saves the mapping between a virtual stream ID and its upstream target.
 func (c *Config) RegisterStreamTarget(virtualID string, target StreamRoutingTarget) {
 	if c == nil {
@@ -611,8 +642,18 @@ func (c *Config) RegisterStreamTarget(virtualID string, target StreamRoutingTarg
 	if c.streamRoutingMap == nil {
 		c.streamRoutingMap = make(map[string]StreamRoutingTarget)
 	}
-	if existing, ok := c.streamRoutingMap[virtualID]; ok && target.CategoryGroup == "" {
-		target.CategoryGroup = existing.CategoryGroup
+	if c.streamTypedRoutingMap == nil {
+		c.streamTypedRoutingMap = make(map[string]StreamRoutingTarget)
+	}
+	if target.StreamType != "" {
+		typedKey := target.StreamType + ":" + virtualID
+		if existing, ok := c.streamTypedRoutingMap[typedKey]; ok {
+			target = mergeStreamRoutingTarget(existing, target)
+		}
+		c.streamTypedRoutingMap[typedKey] = target
+	}
+	if existing, ok := c.streamRoutingMap[virtualID]; ok {
+		target = mergeStreamRoutingTarget(existing, target)
 	}
 	c.streamRoutingMap[virtualID] = target
 	c.streamRoutingLock.Unlock()
@@ -627,9 +668,19 @@ func (c *Config) RegisterStreamTargetsBatch(targets map[string]StreamRoutingTarg
 	if c.streamRoutingMap == nil {
 		c.streamRoutingMap = make(map[string]StreamRoutingTarget, len(targets))
 	}
+	if c.streamTypedRoutingMap == nil {
+		c.streamTypedRoutingMap = make(map[string]StreamRoutingTarget, len(targets))
+	}
 	for k, v := range targets {
-		if existing, ok := c.streamRoutingMap[k]; ok && v.CategoryGroup == "" {
-			v.CategoryGroup = existing.CategoryGroup
+		if v.StreamType != "" {
+			typedKey := v.StreamType + ":" + k
+			if existing, ok := c.streamTypedRoutingMap[typedKey]; ok {
+				v = mergeStreamRoutingTarget(existing, v)
+			}
+			c.streamTypedRoutingMap[typedKey] = v
+		}
+		if existing, ok := c.streamRoutingMap[k]; ok {
+			v = mergeStreamRoutingTarget(existing, v)
 		}
 		c.streamRoutingMap[k] = v
 	}
@@ -638,6 +689,11 @@ func (c *Config) RegisterStreamTargetsBatch(targets map[string]StreamRoutingTarg
 
 // LookupStreamMetadata looks up stored channel metadata (Name, EPGChannelID, etc.) for a stream ID.
 func (c *Config) LookupStreamMetadata(rawID string) (StreamRoutingTarget, bool) {
+	return c.LookupStreamMetadataByType("", rawID)
+}
+
+// LookupStreamMetadataByType looks up stored metadata prioritizing a specific stream type ("live", "movie", "series").
+func (c *Config) LookupStreamMetadataByType(streamType, rawID string) (StreamRoutingTarget, bool) {
 	if c == nil {
 		return StreamRoutingTarget{}, false
 	}
@@ -648,14 +704,26 @@ func (c *Config) LookupStreamMetadata(rawID string) (StreamRoutingTarget, bool) 
 
 	c.streamRoutingLock.RLock()
 	defer c.streamRoutingLock.RUnlock()
+	if streamType != "" && c.streamTypedRoutingMap != nil {
+		if t, ok := c.streamTypedRoutingMap[streamType+":"+clean]; ok {
+			return t, true
+		}
+		if t, ok := c.streamTypedRoutingMap[streamType+":"+base]; ok {
+			return t, true
+		}
+	}
 	if c.streamRoutingMap == nil {
 		return StreamRoutingTarget{}, false
 	}
 	if t, ok := c.streamRoutingMap[clean]; ok {
-		return t, true
+		if streamType == "" || t.StreamType == "" || t.StreamType == streamType {
+			return t, true
+		}
 	}
 	if t, ok := c.streamRoutingMap[base]; ok {
-		return t, true
+		if streamType == "" || t.StreamType == "" || t.StreamType == streamType {
+			return t, true
+		}
 	}
 	return StreamRoutingTarget{}, false
 }
@@ -737,9 +805,11 @@ func (c *Config) EnsureLiveStreamMetadataLoaded() {
 		}
 		batch[rawID] = StreamRoutingTarget{
 			ProviderIndex: 0,
+			VirtualID:     rawID,
 			OriginalID:    rawID,
 			StreamType:    "live",
 			Name:          stream.Name,
+			Icon:          stream.Icon,
 			EPGChannelID:  epgID,
 			CategoryGroup: categoryGroup,
 		}
