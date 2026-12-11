@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -1067,6 +1068,19 @@ func (c *Config) adminGetStreams(ctx *gin.Context) {
 	}
 	if sessions == nil {
 		sessions = []ActiveStreamSession{}
+	} else {
+		sort.Slice(sessions, func(i, j int) bool {
+			if !sessions[i].StartedAt.Equal(sessions[j].StartedAt) {
+				return sessions[i].StartedAt.Before(sessions[j].StartedAt)
+			}
+			if sessions[i].Username != sessions[j].Username {
+				return sessions[i].Username < sessions[j].Username
+			}
+			if sessions[i].IP != sessions[j].IP {
+				return sessions[i].IP < sessions[j].IP
+			}
+			return sessions[i].StreamID < sessions[j].StreamID
+		})
 	}
 
 	var relays []ActiveStreamInfo
@@ -1327,6 +1341,7 @@ func (c *Config) adminGetEPGSources(ctx *gin.Context) {
 			"sources":       []EPGSourceItem{},
 			"presets":       BuiltInEPGPresets,
 			"is_refreshing": false,
+			"progress":      map[string]EPGSourceProgress{},
 		})
 		return
 	}
@@ -1334,6 +1349,7 @@ func (c *Config) adminGetEPGSources(ctx *gin.Context) {
 		"sources":       c.epgEnricher.GetSources(),
 		"presets":       BuiltInEPGPresets,
 		"is_refreshing": c.epgEnricher.IsRefreshing(),
+		"progress":      c.epgEnricher.GetSourceProgress(),
 	})
 }
 
