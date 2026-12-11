@@ -1255,6 +1255,7 @@ func (c *Config) authenticateStreamUser(ctx *gin.Context, streamID string, strea
 	if c.userManager != nil {
 		if u, ok := c.userManager.Authenticate(userParam, passParam); ok {
 			authenticatedUser = u
+			c.userManager.RecordLogin(u.Username)
 		}
 	}
 	if authenticatedUser == nil && (c.User.String() == userParam && c.Password.String() == passParam) {

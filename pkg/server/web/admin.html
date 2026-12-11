@@ -235,6 +235,12 @@
             box-sizing: border-box;
         }
 
+        /* Browsers don't let buttons inherit the page font by default; keep Poppins everywhere
+           (e.g. Live TV guide rows, sections and channel pickers rendered as <button>). */
+        button {
+            font-family: inherit;
+        }
+
         html {
             font-size: 16px;
             -webkit-font-smoothing: antialiased;
@@ -1235,6 +1241,9 @@
         .epg-tv-guide-toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border-divider); flex-wrap: wrap; }
         .epg-tv-guide-toolbar h4 { margin: 0; font-size: var(--text-card-title); }
         .epg-tv-guide-search { width: min(360px, 100%); }
+        .epg-tv-guide-filterbar { display: flex; justify-content: flex-end; padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--border-divider); }
+        .epg-tv-guide-filter { display: inline-flex; align-items: center; gap: var(--space-2); cursor: pointer; font-size: var(--text-sm); color: var(--text-secondary); user-select: none; }
+        .epg-tv-guide-filter:hover { color: var(--text-primary); }
         .epg-tv-guide-layout { display: grid; grid-template-columns: 235px minmax(0, 1fr); min-height: 560px; align-items: stretch; }
         .epg-tv-guide-nav { position: relative; min-height: 0; border-right: 1px solid var(--border-divider); background: var(--bg-inset); }
         .epg-tv-guide-nav > div { position: absolute; inset: 0; padding: var(--space-3); overflow-y: auto; }
@@ -1269,19 +1278,24 @@
         .epg-tv-channel-list { max-height: 470px; overflow: auto; }
         .epg-tv-channel-row { width: 100%; display: grid; grid-template-columns: 34px 36px minmax(150px, 220px) minmax(0, 1fr); gap: 10px; align-items: center; min-height: 66px; padding: 7px 12px; border: 0; border-bottom: 1px solid var(--border-divider); border-radius: 0; color: var(--text-primary); background: transparent; text-align: left; }
         .epg-tv-channel-row:hover, .epg-tv-channel-row.selected { background: var(--bg-elevated); }
+        /* "Show channels with no guide data" filter: rows whose guide just loaded stay 30s, then collapse smoothly. */
+        .epg-tv-channel-row { max-height: 120px; transition: opacity .7s ease, max-height .7s ease, min-height .7s ease, padding .7s ease, border-width .7s ease, background-color .3s ease; }
+        .epg-tv-channel-row.epg-tv-row-found { box-shadow: inset 3px 0 var(--success); }
+        .epg-tv-channel-row.epg-tv-row-leaving { opacity: 0; max-height: 0; min-height: 0; padding-top: 0; padding-bottom: 0; border-bottom-width: 0; overflow: hidden; pointer-events: none; }
         .epg-tv-channel-number { color: var(--text-secondary); font-variant-numeric: tabular-nums; text-align: right; }
         .epg-tv-channel-logo { width: 34px; height: 34px; object-fit: contain; border-radius: 4px; background: rgba(0,0,0,.16); }
         .epg-tv-channel-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        .epg-tv-timeline { position: relative; height: 52px; min-width: 0; overflow: hidden; border-left: 1px solid var(--border-divider); border-right: 1px solid var(--border-divider); background: rgba(0,0,0,.06); }
-        .epg-tv-program-block { position: absolute; top: 0; bottom: 0; min-width: 0; padding: 6px 7px; background: var(--bg-inset); overflow: hidden; border-right: 1px solid var(--border-divider); }
+        .epg-tv-timeline { position: relative; height: 64px; min-width: 0; overflow: hidden; border-left: 1px solid var(--border-divider); border-right: 1px solid var(--border-divider); background: rgba(0,0,0,.06); }
+        .epg-tv-program-block { position: absolute; top: 0; bottom: 0; min-width: 0; padding: 6px 7px; line-height: 1.3; background: var(--bg-inset); overflow: hidden; border-right: 1px solid var(--border-divider); }
         .epg-tv-program-block.epg-tv-program-empty { left: 0; width: 100%; }
         .epg-tv-program-block.epg-tv-program-empty.no-epg { background: #f7dce4; color: #542b37; }
         .epg-tv-program-block.epg-tv-program-empty.no-epg small { color: #704553; }
         .epg-tv-program-block.epg-tv-program-empty.loading-epg { background: #fff0c9; color: #57431b; }
         .epg-tv-program-block.epg-tv-program-empty.loading-epg small { color: #755d2d; }
         .epg-tv-program-block strong, .epg-tv-program-block small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-        .epg-tv-program-block small { color: var(--text-secondary); margin-top: 3px; }
-        .epg-tv-program-block .epg-tv-source-file { margin-top: 2px; font-size: 9px; opacity: .8; }
+        .epg-tv-program-block strong { line-height: 1.3; }
+        .epg-tv-program-block small { color: var(--text-secondary); margin-top: 2px; line-height: 1.3; }
+        .epg-tv-program-block .epg-tv-source-file { margin-top: 1px; font-size: 9px; line-height: 1.25; opacity: .8; }
         .epg-tv-program-block.current { box-shadow: inset 2px 0 var(--color-primary); }
         .epg-tv-row-now-marker { position: absolute; z-index: 1; top: 0; bottom: 0; border-left: 1px solid var(--color-primary); opacity: .8; pointer-events: none; }
         .epg-tv-empty { padding: 24px; text-align: center; color: var(--text-secondary); }
@@ -3201,6 +3215,12 @@
                 <div class="epg-tv-guide-toolbar">
                     <div><h4>Provider TV Guide</h4><span class="help-text">Browse by country and section; selecting a channel starts its muted preview.</span></div>
                     <input id="epgGuideSearch" class="form-control epg-tv-guide-search" type="search" placeholder="Search channel number, name, ID or category…" oninput="queueEPGProviderTVGuideRender()" autocomplete="off">
+                </div>
+                <div class="epg-tv-guide-filterbar">
+                    <label class="epg-tv-guide-filter" for="epgGuideOnlyMissing">
+                        <input type="checkbox" id="epgGuideOnlyMissing" class="neu-checkbox" onchange="setEPGGuideOnlyMissing(this.checked)">
+                        <span>Show channels with no guide data</span>
+                    </label>
                 </div>
                 <div class="epg-tv-guide-layout">
                     <aside class="epg-tv-guide-nav">
@@ -6131,6 +6151,14 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         }
     }
 
+    function formatLastLogin(value) {
+        if (!value) return 'Never';
+        const d = new Date(value);
+        if (isNaN(d.getTime()) || d.getFullYear() < 2000) return 'Never';
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
     function renderUsers() {
         const container = document.getElementById('usersListContainer');
         if (!state.users || state.users.length === 0) {
@@ -6183,6 +6211,7 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
                     <td>
                         <strong style="color:var(--text-primary);">${escapeHtml(u.username)}</strong>
                         ${isDefault ? '<span class="url-pill active" style="margin-left:8px;">Default Admin</span>' : ''}
+                        <small style="display:block; color:var(--text-secondary); margin-top:2px;">Last log: ${formatLastLogin(u.last_login)}</small>
                     </td>
                     <td>
                         <div style="display:inline-flex; align-items:center; gap:6px;">
@@ -8495,11 +8524,23 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
             const numB = Number(b.num || b.stream_id || b.id || 0);
             return numA - numB || String(a.name || '').localeCompare(String(b.name || ''));
         });
+        const onlyMissingToggle = el('epgGuideOnlyMissing');
+        if (onlyMissingToggle) onlyMissingToggle.checked = epgGuideOnlyMissing;
+        if (epgGuideOnlyMissing) {
+            const now = Date.now();
+            channels = channels.filter(stream => {
+                const id = getEPGCompareStreamID(stream);
+                return !epgGuideHasData(state.epgGuideSchedules[id]) || (epgGuideRevealUntil[id] || 0) > now;
+            });
+        }
         el('epgGuideDateTime').textContent = new Date().toLocaleString([], {weekday:'short', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'});
         renderEPGGuideTimeScale();
-        el('epgGuideSectionLabel').textContent = query ? `Search results · ${channels.length} selected-group channels` : `${state.epgGuideSelectedCountry} · ${state.epgGuideSelectedCategory === '*' ? 'All selected sections' : getEPGGuideSectionLabel(countryCategories.find(category => category.id === state.epgGuideSelectedCategory)?.name || '')}`;
+        el('epgGuideSectionLabel').textContent = (query ? `Search results · ${channels.length} selected-group channels` : `${state.epgGuideSelectedCountry} · ${state.epgGuideSelectedCategory === '*' ? 'All selected sections' : getEPGGuideSectionLabel(countryCategories.find(category => category.id === state.epgGuideSelectedCategory)?.name || '')}`)
+            + (epgGuideOnlyMissing ? ` · ${channels.length} without guide data` : '');
         if (!channels.length) {
-            rows.innerHTML = '<div class="epg-tv-empty">No channels found. Try another country, section, channel number or name.</div>';
+            rows.innerHTML = epgGuideOnlyMissing
+                ? '<div class="epg-tv-empty">Every channel in this view has guide data.</div>'
+                : '<div class="epg-tv-empty">No channels found. Try another country, section, channel number or name.</div>';
             return;
         }
         const visibleChannels = channels;
@@ -8511,7 +8552,7 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
             const timeline = renderEPGGuideTimeline(schedule);
             const updatedAt = state.epgCustomMappingUpdated?.[id];
             const updatedLabel = updatedAt ? new Date(updatedAt).toLocaleDateString() : '';
-            return `<button type="button" class="epg-tv-channel-row ${selected ? 'selected' : ''}" data-guide-stream="${escapeHtml(id)}"><span class="epg-tv-channel-number">${escapeHtml(stream.num || String(index + 1))}</span>${logo ? `<img class="epg-tv-channel-logo" src="${escapeHtml(logo)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : '<span class="epg-tv-channel-logo" aria-hidden="true"></span>'}<strong class="epg-tv-channel-name" title="${escapeHtml(stream.name || '')}">${escapeHtml(stream.name || `Channel ${id}`)}${updatedLabel ? `<small style="display:block;font-size:10px;font-weight:400;color:var(--text-secondary);">ADMIN UPDATED · ${escapeHtml(updatedLabel)}</small>` : ''}</strong><div class="epg-tv-timeline">${timeline}</div></button>`;
+            return `<button type="button" class="epg-tv-channel-row ${selected ? 'selected' : ''} ${epgGuideOnlyMissing && (epgGuideRevealUntil[id] || 0) > Date.now() ? 'epg-tv-row-found' : ''}" data-guide-stream="${escapeHtml(id)}"><span class="epg-tv-channel-number">${escapeHtml(stream.num || String(index + 1))}</span>${logo ? `<img class="epg-tv-channel-logo" src="${escapeHtml(logo)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : '<span class="epg-tv-channel-logo" aria-hidden="true"></span>'}<strong class="epg-tv-channel-name" title="${escapeHtml(stream.name || '')}">${escapeHtml(stream.name || `Channel ${id}`)}${updatedLabel ? `<small style="display:block;font-size:10px;font-weight:400;color:var(--text-secondary);">ADMIN UPDATED · ${escapeHtml(updatedLabel)}</small>` : ''}</strong><div class="epg-tv-timeline">${timeline}</div></button>`;
         }).join('');
         rows.querySelectorAll('[data-guide-stream]').forEach(button => button.addEventListener('click', () => {
             const stream = visibleChannels.find(item => getEPGCompareStreamID(item) === button.dataset.guideStream);
@@ -8583,6 +8624,64 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
     function queueEPGProviderTVGuideRender() {
         if (epgGuideSearchTimer) clearTimeout(epgGuideSearchTimer);
         epgGuideSearchTimer = setTimeout(renderEPGProviderTVGuide, 220);
+    }
+
+    // "Show channels with no guide data" filter state.
+    const EPG_GUIDE_FOUND_LINGER_MS = 30000;
+    var epgGuideOnlyMissing = (() => { try { return localStorage.getItem('epgGuideOnlyMissing') === '1'; } catch (_) { return false; } })();
+    var epgGuideRevealUntil = {};   // stream id -> timestamp until which a newly-loaded row stays visible
+    var epgGuideHideTimers = {};    // stream id -> timeout handle
+
+    function epgGuideHasData(schedule) {
+        if (!schedule || !schedule.length) return false;
+        const windowStart = state.epgGuideWindowStart || getEPGGuideWindowStart();
+        const windowEnd = windowStart + 3 * 60 * 60 * 1000;
+        return schedule.some(program => {
+            const start = new Date(program.start).getTime(), end = new Date(program.end).getTime();
+            return Number.isFinite(start) && Number.isFinite(end) && end > windowStart && start < windowEnd;
+        });
+    }
+
+    function clearEPGGuideFoundTimers() {
+        Object.values(epgGuideHideTimers).forEach(clearTimeout);
+        epgGuideHideTimers = {};
+        epgGuideRevealUntil = {};
+    }
+
+    function setEPGGuideOnlyMissing(checked) {
+        epgGuideOnlyMissing = !!checked;
+        try { localStorage.setItem('epgGuideOnlyMissing', epgGuideOnlyMissing ? '1' : '0'); } catch (_) {}
+        clearEPGGuideFoundTimers();
+        renderEPGProviderTVGuide();
+    }
+
+    function markEPGGuideRowFound(id, row) {
+        if (epgGuideRevealUntil[id]) return;
+        epgGuideRevealUntil[id] = Date.now() + EPG_GUIDE_FOUND_LINGER_MS;
+        row.classList.add('epg-tv-row-found');
+        epgGuideHideTimers[id] = setTimeout(() => hideEPGGuideFoundRow(id), EPG_GUIDE_FOUND_LINGER_MS);
+    }
+
+    function hideEPGGuideFoundRow(id) {
+        delete epgGuideHideTimers[id];
+        const rows = el('epgGuideChannelRows');
+        if (!epgGuideOnlyMissing || !rows) return;
+        const row = rows.querySelector(`[data-guide-stream="${CSS.escape(id)}"]`);
+        if (!row) return;
+        row.classList.add('epg-tv-row-leaving');
+        let removed = false;
+        const remove = () => {
+            if (removed) return;
+            removed = true;
+            row.remove();
+            if (!rows.querySelector('[data-guide-stream]')) {
+                rows.innerHTML = '<div class="epg-tv-empty">Every channel in this view has guide data.</div>';
+            }
+            const label = el('epgGuideSectionLabel');
+            if (label) label.textContent = label.textContent.replace(/· \d+ without guide data$/, `· ${rows.querySelectorAll('[data-guide-stream]').length} without guide data`);
+        };
+        row.addEventListener('transitionend', event => { if (event.propertyName === 'max-height') remove(); });
+        setTimeout(remove, 900);
     }
 
     function normalizeEPGGuideMatch(value) {
@@ -8706,6 +8805,7 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
             const timeline = row.querySelector('.epg-tv-timeline');
             const schedule = state.epgGuideSchedules[id] || [];
             if (timeline) timeline.outerHTML = renderEPGGuideTimeline(schedule);
+            if (epgGuideOnlyMissing && epgGuideHasData(state.epgGuideSchedules[id])) markEPGGuideRowFound(id, row);
             row.classList.toggle('selected', !!state.epgCompareSelectedStream && getEPGCompareStreamID(state.epgCompareSelectedStream) === id);
         });
     }
