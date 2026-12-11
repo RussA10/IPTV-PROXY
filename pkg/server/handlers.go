@@ -437,6 +437,7 @@ func (c *Config) authenticate(ctx *gin.Context) {
 	if c.userManager != nil {
 		if u, ok := c.userManager.Authenticate(authReq.Username, authReq.Password); ok {
 			valid = true
+			c.userManager.RecordLogin(u.Username)
 			ctx.Set("auth_user", u)
 		}
 	}
@@ -479,6 +480,7 @@ func (c *Config) appAuthenticate(ctx *gin.Context) {
 	if c.userManager != nil {
 		if u, ok := c.userManager.Authenticate(reqUser, reqPass); ok {
 			valid = true
+			c.userManager.RecordLogin(u.Username)
 			ctx.Set("auth_user", u)
 		}
 	}

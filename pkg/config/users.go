@@ -22,7 +22,12 @@ type UserItem struct {
 	MaxConnections int       `json:"max_connections"` // 0 = unlimited
 	Enabled        bool      `json:"enabled"`
 	CreatedAt      time.Time `json:"created_at"`
+	LastLogin      time.Time `json:"last_login,omitempty"`
 }
+
+// lastLoginPersistInterval throttles disk writes caused by login tracking,
+// since player apps authenticate on nearly every request.
+const lastLoginPersistInterval = time.Minute
 
 // UserSlot represents an active streaming session for a user.
 type UserSlot struct {
@@ -295,6 +300,15 @@ func (m *UserManager) saveUnlocked() error {
 func (m *UserManager) Save(users []UserItem) error {
 	m.Lock()
 	defer m.Unlock()
+	// Preserve login history that the caller may not carry (e.g. bulk saves from the UI).
+	for i := range users {
+		for _, existing := range m.Users {
+			if existing.ID == users[i].ID && existing.LastLogin.After(users[i].LastLogin) {
+				users[i].LastLogin = existing.LastLogin
+				break
+			}
+		}
+	}
 	m.Users = users
 	return m.saveUnlocked()
 }
@@ -316,6 +330,25 @@ func (m *UserManager) Authenticate(username, password string) (*UserItem, bool) 
 		}
 	}
 	return nil, false
+}
+
+// RecordLogin stores the time of the latest successful player authentication.
+// The in-memory value is always refreshed; disk writes are throttled.
+func (m *UserManager) RecordLogin(username string) {
+	m.Lock()
+	defer m.Unlock()
+	now := time.Now()
+	for i := range m.Users {
+		if m.Users[i].Username != username {
+			continue
+		}
+		persist := now.Sub(m.Users[i].LastLogin) >= lastLoginPersistInterval
+		m.Users[i].LastLogin = now
+		if persist {
+			m.saveUnlocked() // nolint: errcheck
+		}
+		return
+	}
 }
 
 // GetUserByUsername finds a user by username.
