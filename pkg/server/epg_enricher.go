@@ -14,9 +14,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 )
@@ -64,6 +67,15 @@ type EPGSourceItem struct {
 	ChannelCount int       `json:"channel_count"`
 	ProgramCount int       `json:"program_count"`
 	LastError    string    `json:"last_error,omitempty"`
+}
+
+// EPGSourceProgress tracks real-time download/parsing progress for an XMLTV source.
+type EPGSourceProgress struct {
+	Stage      string `json:"stage"` // "queued", "downloading", "parsing", "done", "error"
+	Channels   int    `json:"channels"`
+	Programs   int    `json:"programs"`
+	BytesRead  int64  `json:"bytes_read,omitempty"`
+	TotalBytes int64  `json:"total_bytes,omitempty"`
 }
 
 // BuiltInEPGPresets provides 1-click popular community XMLTV sources.
@@ -117,6 +129,7 @@ type EPGEnricher struct {
 	sourceChannels   map[string][]EPGChannel
 	sourceIndexes    map[string]map[string]string
 	sourcePrograms   map[string]map[string][]EPGProgram
+	sourceProgress   map[string]EPGSourceProgress
 
 	isRefreshing bool
 	onUpdate     func()
@@ -141,6 +154,7 @@ func NewEPGEnricher(configPath, mappingsPath string) *EPGEnricher {
 		sourceChannels:       make(map[string][]EPGChannel),
 		sourceIndexes:        make(map[string]map[string]string),
 		sourcePrograms:       make(map[string]map[string][]EPGProgram),
+		sourceProgress:       make(map[string]EPGSourceProgress),
 	}
 	e.loadConfig()
 	e.loadCustomMappings()
@@ -477,6 +491,26 @@ func (e *EPGEnricher) IsRefreshing() bool {
 	return e.isRefreshing
 }
 
+func (e *EPGEnricher) setSourceProgress(id string, p EPGSourceProgress) {
+	e.mu.Lock()
+	if e.sourceProgress == nil {
+		e.sourceProgress = make(map[string]EPGSourceProgress)
+	}
+	e.sourceProgress[id] = p
+	e.mu.Unlock()
+}
+
+// GetSourceProgress returns a snapshot of live download/parse progress per source ID.
+func (e *EPGEnricher) GetSourceProgress() map[string]EPGSourceProgress {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	out := make(map[string]EPGSourceProgress, len(e.sourceProgress))
+	for k, v := range e.sourceProgress {
+		out[k] = v
+	}
+	return out
+}
+
 // GetEPGChannels returns all currently indexed external EPG channels (for dropdown mapping UI).
 func (e *EPGEnricher) GetEPGChannels() []EPGChannel {
 	e.mu.RLock()
@@ -736,6 +770,10 @@ func (e *EPGEnricher) refreshSources(force bool, onlyID string) {
 		return false
 	})
 
+	for _, s := range activeSources {
+		e.setSourceProgress(s.ID, EPGSourceProgress{Stage: "queued"})
+	}
+
 	// Step 1: Download / ensure disk cache in parallel (up to 4 concurrent downloads)
 	fetchErrors := make([]error, len(activeSources))
 	var fetchWG sync.WaitGroup
@@ -746,12 +784,15 @@ func (e *EPGEnricher) refreshSources(force bool, onlyID string) {
 			defer fetchWG.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
+			e.setSourceProgress(src.ID, EPGSourceProgress{Stage: "downloading"})
 			rc, err := e.cachedEPGStream(src, force && (onlyID == "" || onlyID == src.ID))
 			if err != nil {
 				fetchErrors[idx] = err
+				e.setSourceProgress(src.ID, EPGSourceProgress{Stage: "error"})
 				return
 			}
 			rc.Close()
+			e.setSourceProgress(src.ID, EPGSourceProgress{Stage: "queued"})
 		}(i, s)
 	}
 	fetchWG.Wait()
@@ -783,15 +824,27 @@ func (e *EPGEnricher) refreshSources(force bool, onlyID string) {
 		if errOpen != nil {
 			log.Printf("[iptv-proxy] Failed to open cached EPG %s: %v", s.URL, errOpen)
 			e.updateSourceStatus(s.ID, 0, 0, errOpen.Error())
+			e.setSourceProgress(s.ID, EPGSourceProgress{Stage: "error"})
 			continue
 		}
 
-		var reader io.Reader = body
+		var totalBytes int64
+		if info, statErr := os.Stat(e.cacheFilePath(s.ID)); statErr == nil {
+			totalBytes = info.Size()
+		}
+		var bytesRead int64
+		countedBody := &countingReader{r: body, read: &bytesRead}
+		e.setSourceProgress(s.ID, EPGSourceProgress{
+			Stage:      "parsing",
+			TotalBytes: totalBytes,
+		})
+
+		var reader io.Reader = countedBody
 		var gzReader *gzip.Reader
 		bufHeader := make([]byte, 2)
-		nRead, _ := io.ReadFull(body, bufHeader)
+		nRead, _ := io.ReadFull(countedBody, bufHeader)
 		if nRead == 2 && bufHeader[0] == 0x1f && bufHeader[1] == 0x8b {
-			combined := io.MultiReader(bytes.NewReader(bufHeader), body)
+			combined := io.MultiReader(bytes.NewReader(bufHeader), countedBody)
 			if gz, gzErr := gzip.NewReader(combined); gzErr == nil {
 				gzReader = gz
 				reader = gz
@@ -799,16 +852,29 @@ func (e *EPGEnricher) refreshSources(force bool, onlyID string) {
 				reader = combined
 			}
 		} else if nRead > 0 {
-			reader = io.MultiReader(bytes.NewReader(bufHeader[:nRead]), body)
+			reader = io.MultiReader(bytes.NewReader(bufHeader[:nRead]), countedBody)
 		}
 
 		sourcePrograms := make(map[string][]EPGProgram)
 		sourceChannels := make(map[string]EPGChannel)
 		sourceIndex := make(map[string]string)
-		cCount, pCount, skippedCh, errParse := parseXMLTVStream(
+		lastProgressAt := time.Now()
+		cCount, pCount, skippedCh, errParse := parseXMLTVStreamWithProgress(
 			reader, windowStart, windowEnd,
 			s.Name, s.URL, seenChannels,
 			sourcePrograms, sourceChannels, sourceIndex,
+			func(chCount, prCount int) {
+				if time.Since(lastProgressAt) >= 750*time.Millisecond {
+					lastProgressAt = time.Now()
+					e.setSourceProgress(s.ID, EPGSourceProgress{
+						Stage:      "parsing",
+						Channels:   chCount,
+						Programs:   prCount,
+						BytesRead:  atomic.LoadInt64(&bytesRead),
+						TotalBytes: totalBytes,
+					})
+				}
+			},
 		)
 		if gzReader != nil {
 			gzReader.Close()
@@ -877,6 +943,17 @@ func (e *EPGEnricher) refreshSources(force bool, onlyID string) {
 			errMsg = errParse.Error()
 		}
 		e.updateSourceStatus(s.ID, cCount, pCount, errMsg)
+		finalStage := "done"
+		if errParse != nil && cCount == 0 && pCount == 0 {
+			finalStage = "error"
+		}
+		e.setSourceProgress(s.ID, EPGSourceProgress{
+			Stage:      finalStage,
+			Channels:   cCount,
+			Programs:   pCount,
+			BytesRead:  totalBytes,
+			TotalBytes: totalBytes,
+		})
 	}
 
 	e.mu.Lock()
@@ -1175,6 +1252,19 @@ func readProgrammeTitleDesc(decoder *xml.Decoder) (string, string, error) {
 	return title, desc, nil
 }
 
+type countingReader struct {
+	r    io.Reader
+	read *int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	if n > 0 {
+		atomic.AddInt64(c.read, int64(n))
+	}
+	return n, err
+}
+
 func parseXMLTVStream(
 	r io.Reader,
 	winStart, winEnd time.Time,
@@ -1183,6 +1273,19 @@ func parseXMLTVStream(
 	pMap map[string][]EPGProgram,
 	cMap map[string]EPGChannel,
 	indexMap map[string]string,
+) (int, int, int, error) {
+	return parseXMLTVStreamWithProgress(r, winStart, winEnd, sourceName, sourceURL, skipChannels, pMap, cMap, indexMap, nil)
+}
+
+func parseXMLTVStreamWithProgress(
+	r io.Reader,
+	winStart, winEnd time.Time,
+	sourceName, sourceURL string,
+	skipChannels map[string]bool,
+	pMap map[string][]EPGProgram,
+	cMap map[string]EPGChannel,
+	indexMap map[string]string,
+	onProgress func(channels, programs int),
 ) (int, int, int, error) {
 	br := bufio.NewReaderSize(r, 256*1024)
 	decoder := xml.NewDecoder(br)
@@ -1291,6 +1394,9 @@ func parseXMLTVStream(
 						}
 					}
 					pCount++
+					if onProgress != nil && pCount%250 == 0 {
+						onProgress(cCount, pCount)
+					}
 				}
 			}
 		case xml.EndElement:
@@ -1314,6 +1420,9 @@ func parseXMLTVStream(
 					}
 				}
 				cCount++
+				if onProgress != nil && cCount%100 == 0 {
+					onProgress(cCount, pCount)
+				}
 				curChanID = ""
 			}
 		}
@@ -1485,7 +1594,7 @@ func (e *EPGEnricher) LookupProgrammes(channelName, epgID string) []EPGProgram {
 			}
 		}
 	}
-	return nil
+	return ParseLiveEventFromChannelName(channelName, time.Now())
 }
 
 func (e *EPGEnricher) LookupProgrammesFromSource(channelName, epgID, sourceID string) []EPGProgram {
@@ -1648,7 +1757,193 @@ func (e *EPGEnricher) lookupProgramsForTargetLocked(target StreamRoutingTarget, 
 			return progs
 		}
 	}
-	return nil
+	return ParseLiveEventFromChannelName(target.Name, time.Now())
+}
+
+var (
+	liveEventDateRe = regexp.MustCompile(`(?i)\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|SEPT|OCT|NOV|DEC)\s+(\d{1,2})\b`)
+	liveEventTimeRe = regexp.MustCompile(`(?i)\b(\d{1,2}):(\d{2})\s*(AM|PM)?\s*(ET|EST|EDT|CT|CST|CDT|MT|MST|MDT|PT|PST|PDT|UK|GMT|BST|CET|CEST|UTC)\b`)
+	liveEventCombat = regexp.MustCompile(`(?i)\b(FURY|JOSHUA|BOXING|UFC|BKFC|ARES|MMA|PPV|WRESTLE|FIGHT|BELLATOR|PFL)\b`)
+)
+
+func resolveEventLocation(tzCode string) *time.Location {
+	switch strings.ToUpper(tzCode) {
+	case "ET", "EST", "EDT":
+		if loc, err := time.LoadLocation("America/New_York"); err == nil {
+			return loc
+		}
+		return time.FixedZone("ET", -5*3600)
+	case "CT", "CST", "CDT":
+		if loc, err := time.LoadLocation("America/Chicago"); err == nil {
+			return loc
+		}
+		return time.FixedZone("CT", -6*3600)
+	case "MT", "MST", "MDT":
+		if loc, err := time.LoadLocation("America/Denver"); err == nil {
+			return loc
+		}
+		return time.FixedZone("MT", -7*3600)
+	case "PT", "PST", "PDT":
+		if loc, err := time.LoadLocation("America/Los_Angeles"); err == nil {
+			return loc
+		}
+		return time.FixedZone("PT", -8*3600)
+	case "UK", "GMT", "BST":
+		if loc, err := time.LoadLocation("Europe/London"); err == nil {
+			return loc
+		}
+		return time.FixedZone("UK", 0)
+	case "CET", "CEST":
+		if loc, err := time.LoadLocation("Europe/Paris"); err == nil {
+			return loc
+		}
+		return time.FixedZone("CET", 1*3600)
+	default:
+		return time.UTC
+	}
+}
+
+func parseMonthAbbr(abbr string) (time.Month, bool) {
+	switch strings.ToUpper(abbr) {
+	case "JAN":
+		return time.January, true
+	case "FEB":
+		return time.February, true
+	case "MAR":
+		return time.March, true
+	case "APR":
+		return time.April, true
+	case "MAY":
+		return time.May, true
+	case "JUN":
+		return time.June, true
+	case "JUL":
+		return time.July, true
+	case "AUG":
+		return time.August, true
+	case "SEP", "SEPT":
+		return time.September, true
+	case "OCT":
+		return time.October, true
+	case "NOV":
+		return time.November, true
+	case "DEC":
+		return time.December, true
+	default:
+		return 0, false
+	}
+}
+
+// ParseLiveEventFromChannelName synthesizes EPG programmes from PPV / live-event channel names
+// such as "VIP - EN : FURY VS JOSHUA DEC 11 – 6:00 PM ET / 11:00" when no XMLTV guide exists.
+func ParseLiveEventFromChannelName(channelName string, now time.Time) []EPGProgram {
+	name := strings.TrimSpace(channelName)
+	if name == "" {
+		return nil
+	}
+
+	// Only inspect the primary segment before "/" (which often repeats the UK start time)
+	primary := name
+	if slashIdx := strings.IndexByte(primary, '/'); slashIdx > 0 {
+		primary = primary[:slashIdx]
+	}
+
+	timeLoc := liveEventTimeRe.FindStringSubmatchIndex(primary)
+	if timeLoc == nil {
+		return nil
+	}
+	timeMatches := liveEventTimeRe.FindStringSubmatch(primary)
+	hour, errH := strconv.Atoi(timeMatches[1])
+	minute, errM := strconv.Atoi(timeMatches[2])
+	if errH != nil || errM != nil || minute < 0 || minute > 59 || hour < 0 || hour > 23 {
+		return nil
+	}
+	ampm := strings.ToUpper(timeMatches[3])
+	if ampm == "PM" && hour < 12 {
+		hour += 12
+	} else if ampm == "AM" && hour == 12 {
+		hour = 0
+	}
+	loc := resolveEventLocation(timeMatches[4])
+
+	nowInLoc := now.In(loc)
+	month, day := nowInLoc.Month(), nowInLoc.Day()
+	cutIdx := timeLoc[0]
+
+	if dateLoc := liveEventDateRe.FindStringSubmatchIndex(primary); dateLoc != nil {
+		dateMatches := liveEventDateRe.FindStringSubmatch(primary)
+		if parsedMonth, ok := parseMonthAbbr(dateMatches[1]); ok {
+			if parsedDay, errD := strconv.Atoi(dateMatches[2]); errD == nil && parsedDay >= 1 && parsedDay <= 31 {
+				month = parsedMonth
+				day = parsedDay
+				if dateLoc[0] < cutIdx {
+					cutIdx = dateLoc[0]
+				}
+			}
+		}
+	}
+
+	year := nowInLoc.Year()
+	if month == time.January && nowInLoc.Month() == time.December {
+		year++
+	} else if month == time.December && nowInLoc.Month() == time.January {
+		year--
+	}
+
+	startTime := time.Date(year, month, day, hour, minute, 0, 0, loc)
+	duration := 3 * time.Hour
+	if liveEventCombat.MatchString(name) {
+		duration = 4 * time.Hour
+	}
+	endTime := startTime.Add(duration)
+
+	nowUTC := now.UTC()
+	if endTime.Before(nowUTC.Add(-6*time.Hour)) || startTime.After(nowUTC.Add(48*time.Hour)) {
+		return nil
+	}
+
+	title := strings.TrimSpace(primary[:cutIdx])
+	if colonIdx := strings.IndexByte(title, ':'); colonIdx >= 0 && colonIdx+1 < len(title) {
+		title = strings.TrimSpace(title[colonIdx+1:])
+	}
+	title = strings.TrimRight(title, " -–—|:")
+	title = strings.TrimSpace(title)
+	if title == "" {
+		title = name
+	}
+
+	timeLabel := fmt.Sprintf("%s · %s – %s",
+		startTime.In(loc).Format("Jan 2"),
+		startTime.In(loc).Format("3:04 PM MST"),
+		endTime.In(loc).Format("3:04 PM MST"),
+	)
+	desc := fmt.Sprintf("%s\n%s", name, timeLabel)
+
+	var out []EPGProgram
+	if startTime.After(nowUTC) {
+		preStart := nowUTC.Truncate(time.Hour)
+		if minPre := startTime.Add(-12 * time.Hour).UTC(); preStart.Before(minPre) {
+			preStart = minPre
+		}
+		if preStart.Before(startTime.UTC()) {
+			out = append(out, EPGProgram{
+				Title:       fmt.Sprintf("Upcoming: %s (%s)", title, startTime.In(loc).Format("3:04 PM MST")),
+				Description: desc,
+				Start:       preStart,
+				End:         startTime.UTC(),
+				SourceName:  "Channel Title (Auto-Event)",
+			})
+		}
+	}
+
+	out = append(out, EPGProgram{
+		Title:       title,
+		Description: desc,
+		Start:       startTime.UTC(),
+		End:         endTime.UTC(),
+		SourceName:  "Channel Title (Auto-Event)",
+	})
+	return out
 }
 
 // EnrichXMLTV creates or enriches the complete XMLTV guide requested by TiviMate & other players.

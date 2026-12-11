@@ -80,8 +80,8 @@
 
     /* Typographie — Contraste ardoise net */
     --text-primary: #1E293B;
-    --text-secondary: #64748B;
-    --text-muted: #94A3B8;
+    --text-secondary: #475569;
+    --text-muted: #64748B;
 
     /* Accent Principal — Vert Émeraude Tech */
     --color-primary: #059669;
@@ -122,13 +122,13 @@
     --backdrop-modal: rgba(15, 23, 42, 0.36);
 
     /* États Sémantiques */
-    --success: #0D9488; /* Teal pour différencier de l'accent principal */
-    --success-soft: rgba(13, 148, 136, 0.12);
-    --success-border: rgba(13, 148, 136, 0.26);
+    --success: #0891B2; /* Cyan-Turquoise pour différencier de l'accent Émeraude */
+    --success-soft: rgba(8, 145, 178, 0.12);
+    --success-border: rgba(8, 145, 178, 0.26);
     --warning: #D97706;
     --warning-soft: rgba(217, 119, 6, 0.12);
     --warning-border: rgba(217, 119, 6, 0.26);
-    --danger: #ff2f2f;
+    --danger: #DC2626;
     --danger-soft: rgba(220, 38, 38, 0.11);
     --danger-border: rgba(220, 38, 38, 0.26);
     --info: #0284C7;
@@ -161,7 +161,7 @@
     /* Typographie */
     --text-primary: #F1F5F9;
     --text-secondary: #94A3B8;
-    --text-muted: #64748B;
+    --text-muted: #7D8FA6;
 
     /* Accent Principal — Émeraude désaturé (zéro effet fluo) */
     --color-primary: #10B981;
@@ -202,13 +202,13 @@
     --backdrop-modal: rgba(9, 11, 14, 0.78);
 
     /* États Sémantiques */
-    --success: #2DD4BF; /* Cyan-Teal doux pour le statut "OK" */
-    --success-soft: rgba(45, 212, 191, 0.12);
-    --success-border: rgba(45, 212, 191, 0.25);
+    --success: #22D3EE; /* Cyan-Turquoise doux pour le statut "OK" */
+    --success-soft: rgba(34, 211, 238, 0.12);
+    --success-border: rgba(34, 211, 238, 0.25);
     --warning: #FBBF24;
     --warning-soft: rgba(251, 191, 36, 0.12);
     --warning-border: rgba(251, 191, 36, 0.25);
-    --danger: #ff2f2f;
+    --danger: #EF4444;
     --danger-soft: rgba(248, 113, 113, 0.12);
     --danger-border: rgba(248, 113, 113, 0.25);
     --info: #38BDF8;
@@ -1261,7 +1261,7 @@
         .epg-tv-guide-main { min-width: 0; }
         .epg-tv-preview { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(240px, .9fr); gap: var(--space-4); padding: var(--space-4); border-bottom: 1px solid var(--border-divider); }
         .epg-tv-preview video { width: 100%; aspect-ratio: 16 / 9; display: block; background: #050708; border-radius: var(--radius-sm); object-fit: contain; }
-        .epg-tv-preview-empty { width: 100%; aspect-ratio: 16 / 9; display: grid; place-items: center; color: var(--text-secondary); background: #050708; border-radius: var(--radius-sm); text-align: center; padding: var(--space-4); }
+        .epg-tv-preview-empty { width: 100%; aspect-ratio: 16 / 9; display: grid; place-items: center; color: var(--text-secondary); background: var(--bg-inset); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); text-align: center; padding: var(--space-4); }
         .epg-tv-program-info { min-width: 0; align-self: center; }
         .epg-tv-program-info h4 { margin: 5px 0; font-size: var(--text-card-title); overflow-wrap: anywhere; }
         .epg-tv-program-info p { color: var(--text-secondary); margin: 8px 0 0; white-space: pre-line; overflow-wrap: anywhere; }
@@ -1288,10 +1288,10 @@
         .epg-tv-timeline { position: relative; height: 64px; min-width: 0; overflow: hidden; border-left: 1px solid var(--border-divider); border-right: 1px solid var(--border-divider); background: rgba(0,0,0,.06); }
         .epg-tv-program-block { position: absolute; top: 0; bottom: 0; min-width: 0; padding: 6px 7px; line-height: 1.3; background: var(--bg-inset); overflow: hidden; border-right: 1px solid var(--border-divider); }
         .epg-tv-program-block.epg-tv-program-empty { left: 0; width: 100%; }
-        .epg-tv-program-block.epg-tv-program-empty.no-epg { background: #f7dce4; color: #542b37; }
-        .epg-tv-program-block.epg-tv-program-empty.no-epg small { color: #704553; }
-        .epg-tv-program-block.epg-tv-program-empty.loading-epg { background: #fff0c9; color: #57431b; }
-        .epg-tv-program-block.epg-tv-program-empty.loading-epg small { color: #755d2d; }
+        .epg-tv-program-block.epg-tv-program-empty.no-epg { background: var(--danger-soft); color: var(--text-primary); border-left: 2px solid var(--danger-border); }
+        .epg-tv-program-block.epg-tv-program-empty.no-epg small { color: var(--text-secondary); }
+        .epg-tv-program-block.epg-tv-program-empty.loading-epg { background: var(--warning-soft); color: var(--text-primary); border-left: 2px solid var(--warning-border); }
+        .epg-tv-program-block.epg-tv-program-empty.loading-epg small { color: var(--text-secondary); }
         .epg-tv-program-block strong, .epg-tv-program-block small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
         .epg-tv-program-block strong { line-height: 1.3; }
         .epg-tv-program-block small { color: var(--text-secondary); margin-top: 2px; line-height: 1.3; }
@@ -2572,7 +2572,7 @@
         }
 
         .stream-media-col {
-            width: 68px;
+            width: 88px;
             text-align: center !important;
         }
         .stream-media-thumb,
@@ -2581,23 +2581,23 @@
             align-items: center;
             justify-content: center;
             border-radius: var(--radius-xs);
-            border: 1px solid var(--border-divider);
-            background: var(--bg-inset);
+            border: none;
+            background: transparent;
             color: var(--text-secondary);
             vertical-align: middle;
             overflow: hidden;
         }
         .stream-media-thumb.logo,
         .stream-media-fallback.logo {
-            width: 48px;
-            height: 36px;
-            padding: 3px;
+            width: 72px;
+            height: 54px;
+            padding: 0;
             object-fit: contain;
         }
         .stream-media-thumb.poster,
         .stream-media-fallback.poster {
-            width: 42px;
-            height: 60px;
+            width: 38px;
+            height: 54px;
             object-fit: cover;
             box-shadow: var(--shadow-raised-sm);
         }
@@ -3173,7 +3173,7 @@
                             <th style="width:58px;">Active</th>
                             <th style="width:24%;">Source Name</th>
                             <th style="width:40%;">XMLTV URL (.xml / .xml.gz)</th>
-                            <th style="width:130px;">Indexed Content</th>
+                            <th style="width:132px;">Indexed Content</th>
                             <th style="width:145px;">Last Updated</th>
                             <th style="width:104px; text-align:center;">Action</th>
                         </tr>
@@ -8167,11 +8167,16 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
             const data = await res.json();
             state.epgSources = data.sources || [];
             state.epgPresets = data.presets || [];
+            state.epgProgress = data.progress || {};
+            state.epgIsRefreshing = !!data.is_refreshing;
             renderEPGPresets();
             renderEPGSourcesTable();
             const badge = el('epgRefreshBadge');
             if (badge) {
                 badge.style.display = data.is_refreshing ? 'inline-flex' : 'none';
+            }
+            if (data.is_refreshing) {
+                startEPGSourcePoller();
             }
         } catch (e) {
             console.error('Error loading EPG sources:', e);
@@ -8209,9 +8214,42 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         }
 
         tbody.innerHTML = sources.map(s => {
-            const countInfo = (s.channel_count > 0 || s.program_count > 0)
-                ? `<span class="url-pill online">${s.channel_count} channels</span>`
-                : (s.last_error ? `<span class="url-pill offline" title="${escapeHtml(s.last_error)}">Error</span>` : `<span class="url-pill">Indexing...</span>`);
+            const prog = (state.epgProgress || {})[s.id];
+            const pillStyle = 'width:118px; padding:4px 8px; font-size:11.5px; justify-content:center; text-align:center; box-sizing:border-box; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-variant-numeric:tabular-nums;';
+            let countInfo = '';
+            if (state.epgIsRefreshing && prog && (prog.stage === 'parsing' || prog.stage === 'downloading' || prog.stage === 'queued')) {
+                if (prog.stage === 'parsing') {
+                    const pct = prog.total_bytes > 0 ? Math.min(100, Math.round((prog.bytes_read || 0) * 100 / prog.total_bytes)) : 0;
+                    const pctLabel = prog.total_bytes > 0 ? ` · ${pct}%` : '';
+                    countInfo = `
+                        <div style="display:flex; flex-direction:column; gap:4px; width:118px;">
+                            <span class="url-pill online" style="${pillStyle}" title="${prog.channels || 0} channels · ${prog.programs || 0} programs">${prog.channels || 0} ch${pctLabel}</span>
+                            <div style="width:118px; height:4px; border-radius:99px; background:var(--bg-inset); overflow:hidden;">
+                                <div style="height:100%; width:${prog.total_bytes > 0 ? pct : 35}%; background:var(--color-primary); transition:width 0.3s ease;"></div>
+                            </div>
+                        </div>`;
+                } else if (prog.stage === 'downloading') {
+                    countInfo = `
+                        <div style="display:flex; flex-direction:column; gap:4px; width:118px;">
+                            <span class="url-pill" style="${pillStyle}">Downloading…</span>
+                            <div style="width:118px; height:4px; border-radius:99px; background:var(--bg-inset); overflow:hidden;">
+                                <div style="height:100%; width:30%; background:var(--color-primary); opacity:0.65;"></div>
+                            </div>
+                        </div>`;
+                } else {
+                    countInfo = `<span class="url-pill" style="${pillStyle}">Queued…</span>`;
+                }
+            } else if (s.channel_count > 0 || s.program_count > 0) {
+                countInfo = `<span class="url-pill online" style="${pillStyle}" title="${s.program_count} programs">${s.channel_count} channels</span>`;
+            } else if (s.last_error) {
+                countInfo = `<span class="url-pill offline" style="${pillStyle}" title="${escapeHtml(s.last_error)}">Error</span>`;
+            } else if (!s.enabled) {
+                countInfo = `<span class="url-pill" style="${pillStyle} opacity:0.6;">Disabled</span>`;
+            } else if (s.last_updated && !s.last_updated.startsWith('0001')) {
+                countInfo = `<span class="url-pill" style="${pillStyle} opacity:0.75;">0 channels</span>`;
+            } else {
+                countInfo = `<span class="url-pill" style="${pillStyle} opacity:0.75;">Pending</span>`;
+            }
 
             let lastUp = '-';
             if (s.last_updated && !s.last_updated.startsWith('0001')) {
@@ -8300,6 +8338,44 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         }
     }
 
+    let epgSourcePollerTimer = null;
+    let epgSourcePollInFlight = false;
+
+    function startEPGSourcePoller(onDone) {
+        if (epgSourcePollerTimer) return;
+        let attempts = 0;
+        epgSourcePollerTimer = setInterval(async () => {
+            if (epgSourcePollInFlight) return;
+            epgSourcePollInFlight = true;
+            attempts++;
+            try {
+                const res = await fetch('/admin/api/epg-sources');
+                if (!res.ok) throw new Error('poll failed');
+                const data = await res.json();
+                state.epgSources = data.sources || [];
+                state.epgProgress = data.progress || {};
+                state.epgIsRefreshing = !!data.is_refreshing;
+                renderEPGSourcesTable();
+                const badge = el('epgRefreshBadge');
+                if (badge) badge.style.display = state.epgIsRefreshing ? 'inline-flex' : 'none';
+                if (!state.epgIsRefreshing || attempts >= 180) {
+                    clearInterval(epgSourcePollerTimer);
+                    epgSourcePollerTimer = null;
+                    if (badge) badge.style.display = 'none';
+                    if (typeof onDone === 'function') onDone();
+                }
+            } catch (_) {
+                if (attempts >= 180) {
+                    clearInterval(epgSourcePollerTimer);
+                    epgSourcePollerTimer = null;
+                    if (typeof onDone === 'function') onDone();
+                }
+            } finally {
+                epgSourcePollInFlight = false;
+            }
+        }, 2000);
+    }
+
     async function refreshEPGSource(id, button) {
         if (button) { button.disabled = true; button.title = 'Refreshing this XMLTV source…'; }
         try {
@@ -8307,22 +8383,10 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
             if (!response.ok) throw new Error(`Refresh failed (${response.status})`);
             const badge = el('epgRefreshBadge');
             if (badge) { badge.textContent = 'Updating source…'; badge.style.display = 'inline-flex'; }
-            let attempts = 0;
-            const poller = setInterval(async () => {
-                attempts++;
-                try {
-                    const result = await fetch('/admin/api/epg-sources');
-                    const data = await result.json();
-                    state.epgSources = data.sources || [];
-                    renderEPGSourcesTable();
-                    if (!data.is_refreshing || attempts >= 120) {
-                        clearInterval(poller);
-                        if (badge) badge.style.display = 'none';
-                    }
-                } catch (_) {
-                    if (attempts >= 120) clearInterval(poller);
-                }
-            }, 2000);
+            state.epgIsRefreshing = true;
+            startEPGSourcePoller(() => {
+                if (button) { button.disabled = false; button.title = 'Refresh this XMLTV source only'; }
+            });
         } catch (error) {
             console.error('Error refreshing XMLTV source:', error);
             if (button) button.disabled = false;
@@ -8333,18 +8397,16 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         const btn = el('btnRefreshEPG');
         const badge = el('epgRefreshBadge');
         if (btn) btn.disabled = true;
-        if (badge) badge.style.display = 'inline-flex';
+        if (badge) {
+            badge.textContent = 'Updating...';
+            badge.style.display = 'inline-flex';
+        }
         try {
             await fetch('/admin/api/epg-sources/refresh', { method: 'POST' });
-            let tries = 0;
-            const poller = setInterval(async () => {
-                tries++;
-                await loadEPGSources();
-                if (!el('epgRefreshBadge') || el('epgRefreshBadge').style.display === 'none' || tries > 20) {
-                    clearInterval(poller);
-                    if (btn) btn.disabled = false;
-                }
-            }, 3000);
+            state.epgIsRefreshing = true;
+            startEPGSourcePoller(() => {
+                if (btn) btn.disabled = false;
+            });
         } catch (e) {
             console.error('Error refreshing EPG sources:', e);
             if (btn) btn.disabled = false;
