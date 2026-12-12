@@ -3103,6 +3103,10 @@
             <div class="btn-group">
                 <button type="button" class="btn btn-secondary" onclick="selectAll('live', true)">Select All</button>
                 <button type="button" class="btn btn-secondary" onclick="selectAll('live', false)">Clear All</button>
+                <button type="button" class="btn btn-secondary" onclick="exportMissingEPG()" id="btnExportMissingEPG" title="Export Live TV channels missing EPG">
+                    <i data-icon="download" data-size="15"></i>
+                    <span>EXPORT</span>
+                </button>
                 <button type="button" class="btn" onclick="saveFilters()">
                     <i data-icon="save" data-size="15"></i>
                     <span>Save Filters</span>
@@ -3285,6 +3289,10 @@
             <div class="btn-group">
                 <button type="button" class="btn btn-secondary" onclick="selectAll('vod', true)">Select All</button>
                 <button type="button" class="btn btn-secondary" onclick="selectAll('vod', false)">Clear All</button>
+                <button type="button" class="btn btn-secondary" onclick="exportMissingEPG()" id="btnExportMissingEPG" title="Export Live TV channels missing EPG">
+                    <i data-icon="download" data-size="15"></i>
+                    <span>EXPORT</span>
+                </button>
                 <button type="button" class="btn" onclick="saveFilters()">
                     <i data-icon="save" data-size="15"></i>
                     <span>Save Filters</span>
@@ -3328,6 +3336,10 @@
             <div class="btn-group">
                 <button type="button" class="btn btn-secondary" onclick="selectAll('series', true)">Select All</button>
                 <button type="button" class="btn btn-secondary" onclick="selectAll('series', false)">Clear All</button>
+                <button type="button" class="btn btn-secondary" onclick="exportMissingEPG()" id="btnExportMissingEPG" title="Export Live TV channels missing EPG">
+                    <i data-icon="download" data-size="15"></i>
+                    <span>EXPORT</span>
+                </button>
                 <button type="button" class="btn" onclick="saveFilters()">
                     <i data-icon="save" data-size="15"></i>
                     <span>Save Filters</span>
@@ -9338,6 +9350,37 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
             }
         } catch (e) {
             showToast('Network error saving mappings: ' + e.message, 'error');
+        }
+    }
+
+    async function exportMissingEPG() {
+        const btn = el('btnExportMissingEPG');
+        if (btn) btn.disabled = true;
+        try {
+            const res = await fetch('/admin/api/epg-missing-export');
+            if (!res.ok) {
+                let errMsg = `HTTP ${res.status}`;
+                try {
+                    const errJson = await res.json();
+                    if (errJson && errJson.error) errMsg = errJson.error;
+                } catch (_) {}
+                throw new Error(errMsg);
+            }
+            const data = await res.json();
+            const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'epg_missing_channels.json';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            URL.revokeObjectURL(url);
+            showToast(`Exported ${data.missing_count ?? 0} missing EPG channels (out of ${data.total_live_channels ?? 0})`, 'success');
+        } catch (e) {
+            showToast('Failed to export missing EPG channels: ' + e.message, 'error');
+        } finally {
+            if (btn) btn.disabled = false;
         }
     }
 

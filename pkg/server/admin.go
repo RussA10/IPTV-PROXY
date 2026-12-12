@@ -124,6 +124,7 @@ func (c *Config) adminRoutes(r *gin.RouterGroup) {
 	admin.GET("/api/epg-programme", c.adminGetEPGProgramme)
 	admin.GET("/api/epg-mappings", c.adminGetEPGMappings)
 	admin.POST("/api/epg-mappings", c.adminSaveEPGMappings)
+	admin.GET("/api/epg-missing-export", c.adminExportMissingEPG)
 	admin.GET("/api/user-agent-settings", c.adminGetUserAgentSettings)
 	admin.POST("/api/user-agent-settings", c.adminSaveUserAgentSettings)
 	admin.GET("/api/vpn-proxy", c.adminGetVpnProxy)
@@ -1519,6 +1520,90 @@ func (c *Config) adminSaveEPGMappings(ctx *gin.Context) {
 		"sources":  c.epgEnricher.GetCustomMappingSources(),
 		"updated":  c.epgEnricher.GetCustomMappingUpdated(),
 	})
+}
+
+type missingEPGChannelExport struct {
+	StreamID      string `json:"stream_id"`
+	VirtualID     string `json:"virtual_id,omitempty"`
+	Name          string `json:"name"`
+	CategoryGroup string `json:"category_group,omitempty"`
+	OrigEPGID     string `json:"orig_epg_id,omitempty"`
+	ResolvedEPGID string `json:"resolved_epg_id,omitempty"`
+}
+
+func (c *Config) adminExportMissingEPG(ctx *gin.Context) {
+	if c.epgEnricher != nil && (c.epgEnricher.IsRefreshing() || len(c.epgEnricher.GetEPGChannels()) == 0) {
+		ctx.JSON(http.StatusConflict, gin.H{
+			"error": "EPG index is still loading in the background. Please wait a few seconds until EPG refresh finishes, then click EXPORT again.",
+		})
+		return
+	}
+
+	c.EnsureLiveStreamMetadataLoaded()
+	liveTargets := c.GetLiveStreamMetadataList()
+
+	missing := make([]missingEPGChannelExport, 0)
+	matchedCount := 0
+
+	for _, target := range liveTargets {
+		if target.StreamType != "" && target.StreamType != "live" {
+			continue
+		}
+		origID := target.OriginalID
+		if origID == "" {
+			origID = target.VirtualID
+		}
+
+		resolvedEPG := target.EPGChannelID
+		hasPrograms := false
+		if c.epgEnricher != nil {
+			resolvedEPG = c.epgEnricher.ResolveChannelEPGIDForIDs(origID, target.VirtualID, target.Name, target.EPGChannelID, target.CategoryGroup)
+			sourceID := c.epgEnricher.GetCustomMappingSourceForIDs(origID, target.VirtualID, target.Name)
+			progs := c.epgEnricher.LookupProgrammesFromSource(target.Name, resolvedEPG, sourceID)
+			if len(progs) == 0 {
+				progs = c.epgEnricher.LookupProgrammes(target.Name, resolvedEPG)
+			}
+			hasPrograms = len(progs) > 0
+		}
+
+		if hasPrograms {
+			matchedCount++
+			continue
+		}
+
+		missing = append(missing, missingEPGChannelExport{
+			StreamID:      origID,
+			VirtualID:     target.VirtualID,
+			Name:          target.Name,
+			CategoryGroup: target.CategoryGroup,
+			OrigEPGID:     target.EPGChannelID,
+			ResolvedEPGID: resolvedEPG,
+		})
+	}
+
+	sort.Slice(missing, func(i, j int) bool {
+		if missing[i].CategoryGroup != missing[j].CategoryGroup {
+			return missing[i].CategoryGroup < missing[j].CategoryGroup
+		}
+		return missing[i].Name < missing[j].Name
+	})
+
+	var sources []EPGSourceItem
+	if c.epgEnricher != nil {
+		sources = c.epgEnricher.GetSources()
+	}
+
+	payload := gin.H{
+		"generated_at":        time.Now().UTC().Format(time.RFC3339),
+		"total_live_channels": matchedCount + len(missing),
+		"matched_count":       matchedCount,
+		"missing_count":       len(missing),
+		"epg_sources":         sources,
+		"missing_channels":    missing,
+	}
+
+	ctx.Header("Content-Disposition", `attachment; filename="epg_missing_channels.json"`)
+	ctx.IndentedJSON(http.StatusOK, payload)
 }
 
 func (c *Config) adminGetUserAgentSettings(ctx *gin.Context) {

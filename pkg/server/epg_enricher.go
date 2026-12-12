@@ -12,6 +12,7 @@ import (
 	"io/ioutil"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -167,7 +168,7 @@ func NewEPGEnricher(configPath, mappingsPath string) *EPGEnricher {
 		e.RefreshAll(false)
 	}()
 
-	// Periodic refresh every 12 hours
+	// Periodic refresh every 4 hours
 	go e.runPeriodicRefresher()
 	return e
 }
@@ -179,9 +180,10 @@ func (e *EPGEnricher) SetOnUpdate(fn func()) {
 }
 
 func (e *EPGEnricher) runPeriodicRefresher() {
-	ticker := time.NewTicker(12 * time.Hour)
+	ticker := time.NewTicker(4 * time.Hour)
+	defer ticker.Stop()
 	for range ticker.C {
-		e.RefreshAll(false)
+		e.RefreshAll(true)
 	}
 }
 
@@ -625,6 +627,22 @@ func (e *EPGEnricher) GetEPGChannelOptions(now time.Time) []EPGChannelOption {
 // It tries direct connection first (bypassing ALL_PROXY / VPN) to avoid Cloudflare 503 VPN blocks,
 // and falls back to the configured proxy client if direct connection fails.
 func fetchEPGStream(urlStr string) (io.ReadCloser, error) {
+	trimmed := strings.TrimSpace(urlStr)
+	if strings.HasPrefix(strings.ToLower(trimmed), "file://") {
+		parsed, err := url.Parse(trimmed)
+		if err != nil {
+			return nil, err
+		}
+		localPath := parsed.Path
+		if len(localPath) >= 3 && localPath[0] == '/' && localPath[2] == ':' {
+			localPath = localPath[1:]
+		}
+		return os.Open(filepath.FromSlash(localPath))
+	}
+	if !strings.Contains(trimmed, "://") {
+		return os.Open(trimmed)
+	}
+
 	ua := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
 
 	// 1. Try Direct connection first (bypassing ALL_PROXY / Gluetun to prevent Cloudflare 503 VPN blocks)
@@ -680,7 +698,7 @@ func (e *EPGEnricher) cachedEPGStream(source EPGSourceItem, force bool) (io.Read
 	}
 	path := e.cacheFilePath(source.ID)
 	if !force {
-		if info, err := os.Stat(path); err == nil && time.Since(info.ModTime()) < 24*time.Hour {
+		if info, err := os.Stat(path); err == nil && time.Since(info.ModTime()) < 4*time.Hour {
 			return os.Open(path)
 		}
 	}
