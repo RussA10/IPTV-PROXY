@@ -83,6 +83,7 @@ type Client struct {
 	liveCatCache       catCacheEntry
 	liveStreamsCacheMu sync.RWMutex
 	liveStreamsCache   liveStreamsCacheEntry
+	liveStreamsFetchMu sync.Mutex
 }
 
 // ClearCategoryCache flushes cached categories and series
@@ -108,7 +109,8 @@ func (c *Client) ClearCategoryCache() {
 	c.liveStreamsCacheMu.Unlock()
 }
 
-// GetCachedAllLiveStreams returns all upstream live streams, cached briefly to avoid duplicate full-list fetches.
+// GetCachedAllLiveStreams returns all upstream live streams, cached to avoid duplicate full-list fetches.
+// If the bulk request fails, it falls back to category-by-category fetching or stale cached data.
 func (c *Client) GetCachedAllLiveStreams() ([]xtream.Stream, error) {
 	c.liveStreamsCacheMu.RLock()
 	if len(c.liveStreamsCache.streams) > 0 && time.Now().Before(c.liveStreamsCache.expiresAt) {
@@ -118,17 +120,99 @@ func (c *Client) GetCachedAllLiveStreams() ([]xtream.Stream, error) {
 	}
 	c.liveStreamsCacheMu.RUnlock()
 
+	c.liveStreamsFetchMu.Lock()
+	defer c.liveStreamsFetchMu.Unlock()
+
+	c.liveStreamsCacheMu.RLock()
+	if len(c.liveStreamsCache.streams) > 0 && time.Now().Before(c.liveStreamsCache.expiresAt) {
+		streams := c.liveStreamsCache.streams
+		c.liveStreamsCacheMu.RUnlock()
+		return streams, nil
+	}
+	staleStreams := c.liveStreamsCache.streams
+	c.liveStreamsCacheMu.RUnlock()
+
 	streams, err := c.GetLiveStreams("")
+	if err != nil || len(streams) == 0 {
+		if len(staleStreams) > 0 {
+			log.Printf("[xtream-proxy] Warning: bulk get_live_streams failed (%v), serving %d stale cached streams", err, len(staleStreams))
+			return staleStreams, nil
+		}
+		log.Printf("[xtream-proxy] Bulk get_live_streams failed (%v), falling back to category-by-category fetch...", err)
+		catStreams, catErr := c.fetchLiveStreamsByCategories()
+		if catErr == nil && len(catStreams) > 0 {
+			streams = catStreams
+			err = nil
+		} else if err == nil {
+			err = catErr
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
 	c.liveStreamsCacheMu.Lock()
 	c.liveStreamsCache = liveStreamsCacheEntry{
 		streams:   streams,
-		expiresAt: time.Now().Add(2 * time.Minute),
+		expiresAt: time.Now().Add(10 * time.Minute),
 	}
 	c.liveStreamsCacheMu.Unlock()
 	return streams, nil
+}
+
+func (c *Client) fetchLiveStreamsByCategories() ([]xtream.Stream, error) {
+	cats, err := c.getCachedLiveCategories()
+	if err != nil {
+		return nil, err
+	}
+	if len(cats) == 0 {
+		return nil, fmt.Errorf("no live categories available for fallback")
+	}
+
+	var allStreams []xtream.Stream
+	var mu sync.Mutex
+	var lastErr error
+	successCount := 0
+
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 4)
+
+	for _, cat := range cats {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(category xtream.Category) {
+			defer wg.Done()
+			defer func() { <-sem }()
+
+			var catStreams []xtream.Stream
+			var catErr error
+			catID := fmt.Sprint(category.ID)
+			for attempt := 1; attempt <= 2; attempt++ {
+				catStreams, catErr = c.GetLiveStreams(catID)
+				if catErr == nil {
+					break
+				}
+				time.Sleep(time.Duration(attempt*250) * time.Millisecond)
+			}
+
+			mu.Lock()
+			defer mu.Unlock()
+			if catErr != nil {
+				lastErr = catErr
+				return
+			}
+			successCount++
+			if len(catStreams) > 0 {
+				allStreams = append(allStreams, catStreams...)
+			}
+		}(cat)
+	}
+	wg.Wait()
+
+	if successCount == 0 && lastErr != nil {
+		return nil, lastErr
+	}
+	log.Printf("[xtream-proxy] Category-by-category live streams fallback complete: %d/%d categories succeeded, %d streams loaded", successCount, len(cats), len(allStreams))
+	return allStreams, nil
 }
 
 // GetCachedLiveCategories returns cached upstream live categories without applying Filters.

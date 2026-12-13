@@ -39,11 +39,11 @@ func getHTTPClient() *http.Client {
 		MaxConnsPerHost:       32,
 		IdleConnTimeout:       25 * time.Second,
 		TLSHandshakeTimeout:   10 * time.Second,
-		ResponseHeaderTimeout: 20 * time.Second,
+		ResponseHeaderTimeout: 35 * time.Second,
 	}
 	return &http.Client{
 		Transport: transport,
-		Timeout:   60 * time.Second,
+		Timeout:   120 * time.Second,
 	}
 }
 
@@ -400,6 +400,10 @@ func (c *XtreamClient) sendRequest(action string, parameters url.Values) ([]byte
 
 	var response *http.Response
 	for attempt := 1; attempt <= 3; attempt++ {
+		if c.Context != nil && c.Context.Err() != nil {
+			httpErr = c.Context.Err()
+			break
+		}
 		response, httpErr = c.HTTP.Do(request)
 		if httpErr == nil && response.StatusCode < 500 {
 			break
@@ -409,6 +413,12 @@ func (c *XtreamClient) sendRequest(action string, parameters url.Values) ([]byte
 		}
 		if tr, ok := c.HTTP.Transport.(*http.Transport); ok {
 			tr.CloseIdleConnections()
+		}
+		// Avoid repeating slow bulk get_live_streams timeouts; caller can fall back to per-category fetches.
+		if action == "get_live_streams" && len(parameters) == 0 {
+			if netErr, ok := httpErr.(net.Error); ok && netErr.Timeout() {
+				break
+			}
 		}
 		time.Sleep(time.Duration(attempt*250) * time.Millisecond)
 	}
