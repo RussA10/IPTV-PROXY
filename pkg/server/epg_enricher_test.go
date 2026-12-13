@@ -1,6 +1,7 @@
 package server
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -291,5 +292,50 @@ func TestPruneUnusedPrograms(t *testing.T) {
 	}
 	if len(e.channels) != 3 {
 		t.Fatalf("expected channel metadata index to remain intact (3 channels), got %d", len(e.channels))
+	}
+}
+
+func TestChannelOffsetAndXMLTV(t *testing.T) {
+	tmpDir := t.TempDir()
+	offsetsPath := filepath.Join(tmpDir, "epg_offsets.json")
+
+	start := time.Date(2026, 12, 13, 19, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 12, 13, 20, 0, 0, 0, time.UTC)
+
+	e := &EPGEnricher{
+		mappingOffsetsPath: offsetsPath,
+		customOffsets:      make(map[string]int),
+		channelIndex:       map[string]string{"bblack.id": "bblack.id"},
+		programsMap: map[string][]EPGProgram{
+			"bblack.id": {{Title: "Playlist Week-end", Start: start, End: end}},
+		},
+		categoryPrograms: map[string]map[string][]EPGProgram{},
+		categoryIndexes:  map[string]map[string]string{},
+		sourcePrograms:   map[string]map[string][]EPGProgram{},
+		sourceIndexes:    map[string]map[string]string{},
+	}
+
+	e.SetChannelOffset("3", -30)
+	if got := e.GetChannelOffsetForIDs("3", "3", "BBLACK CARRABEAN"); got != -30 {
+		t.Fatalf("expected offset -30, got %d", got)
+	}
+
+	// Reload from disk to verify persistence
+	eReloaded := &EPGEnricher{mappingOffsetsPath: offsetsPath, customOffsets: make(map[string]int)}
+	eReloaded.loadCustomOffsets()
+	if got := eReloaded.GetChannelOffsetForIDs("3", "3", "BBLACK CARRABEAN"); got != -30 {
+		t.Fatalf("expected persisted offset -30 after reload, got %d", got)
+	}
+
+	xmlBytes := e.EnrichXMLTV(nil, []StreamRoutingTarget{
+		{VirtualID: "3", OriginalID: "3", StreamType: "live", Name: "BBLACK CARRABEAN", EPGChannelID: "bblack.id"},
+	})
+	xmlStr := string(xmlBytes)
+	if !strings.Contains(xmlStr, `start="20261213183000 +0000"`) || !strings.Contains(xmlStr, `stop="20261213193000 +0000"`) {
+		t.Fatalf("expected XMLTV programme times to be shifted by -30m, got:\n%s", xmlStr)
+	}
+	// Original stored slice must remain unmutated
+	if !e.programsMap["bblack.id"][0].Start.Equal(start) {
+		t.Fatalf("expected underlying programsMap slice to remain unmutated")
 	}
 }
