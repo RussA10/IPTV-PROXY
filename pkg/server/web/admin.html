@@ -7979,7 +7979,13 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
             resetUI(title, protocolLabel);
 
             if (isHLS && window.Hls && Hls.isSupported()) {
-                hlsPlayer = new Hls({ enableWorker: true, lowLatencyMode: true });
+                hlsPlayer = new Hls({
+                    enableWorker: true,
+                    lowLatencyMode: false,
+                    maxBufferLength: 15,
+                    maxMaxBufferLength: 30,
+                    backBufferLength: 15
+                });
                 hlsPlayer.loadSource(playbackUrl);
                 hlsPlayer.attachMedia(video);
 
@@ -8014,10 +8020,12 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
                         url: playbackUrl
                     }, {
                         enableWorker: true,
-                        enableStashBuffer: false,
-                        liveBufferLatencyChasing: true,
-                        liveBufferLatencyMaxLatency: 2.5,
-                        liveBufferLatencyMinRemain: 0.5
+                        enableStashBuffer: true,
+                        stashInitialSize: 512,
+                        liveBufferLatencyChasing: false,
+                        autoCleanupSourceBuffer: true,
+                        autoCleanupMaxBackwardDuration: 20,
+                        autoCleanupMinBackwardDuration: 10
                     });
 
                     tsPlayer.attachMediaElement(video);
@@ -9007,14 +9015,27 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         video.autoplay = true;
         if (window.mpegts && mpegts.isSupported()) {
             try {
-                state.epgGuidePlayer = mpegts.createPlayer({type:'mse', isLive:true, url}, {enableWorker:true, enableStashBuffer:false, liveBufferLatencyChasing:true, liveBufferLatencyMaxLatency:2.5, liveBufferLatencyMinRemain:0.5});
+                state.epgGuidePlayer = mpegts.createPlayer(
+                    { type: 'mse', isLive: true, url },
+                    {
+                        enableWorker: true,
+                        enableStashBuffer: true,
+                        stashInitialSize: 512,
+                        liveBufferLatencyChasing: false,
+                        autoCleanupSourceBuffer: true,
+                        autoCleanupMaxBackwardDuration: 20,
+                        autoCleanupMinBackwardDuration: 10
+                    }
+                );
                 state.epgGuidePlayer.attachMediaElement(video);
                 state.epgGuidePlayer.load();
                 state.epgGuidePlayer.play().catch(() => {});
-                state.epgGuidePlayer.on(mpegts.Events.ERROR, () => {
-                    if (state.epgGuidePlayer) { try { state.epgGuidePlayer.destroy(); } catch (_) {} state.epgGuidePlayer = null; }
-                    video.src = url;
-                    video.play().catch(() => {});
+                state.epgGuidePlayer.on(mpegts.Events.ERROR, (errType, errDetail) => {
+                    if (errDetail === 'FormatUnsupported' || errType === 'DemuxError') {
+                        if (state.epgGuidePlayer) { try { state.epgGuidePlayer.destroy(); } catch (_) {} state.epgGuidePlayer = null; }
+                        video.src = url;
+                        video.play().catch(() => {});
+                    }
                 });
             } catch (_) { video.src = url; video.play().catch(() => {}); }
         } else { video.src = url; video.play().catch(() => {}); }

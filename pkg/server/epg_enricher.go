@@ -204,8 +204,10 @@ type EPGEnricher struct {
 	sourcePrograms   map[string]map[string][]EPGProgram
 	sourceProgress   map[string]EPGSourceProgress
 
-	isRefreshing bool
-	onUpdate     func()
+	isRefreshing          bool
+	programsPruned        bool
+	activeTargetsProvider func() []StreamRoutingTarget
+	onUpdate              func()
 }
 
 func NewEPGEnricher(configPath, mappingsPath string) *EPGEnricher {
@@ -251,8 +253,16 @@ func (e *EPGEnricher) SetOnUpdate(fn func()) {
 	e.onUpdate = fn
 }
 
+func (e *EPGEnricher) SetActiveTargetsProvider(fn func() []StreamRoutingTarget) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.activeTargetsProvider = fn
+}
+
+const epgCacheTTL = 24 * time.Hour
+
 func (e *EPGEnricher) runPeriodicRefresher() {
-	ticker := time.NewTicker(4 * time.Hour)
+	ticker := time.NewTicker(epgCacheTTL)
 	defer ticker.Stop()
 	for range ticker.C {
 		e.RefreshAll(false)
@@ -377,6 +387,8 @@ func (e *EPGEnricher) SaveCustomMappings(mappings map[string]string) {
 	if updateFn != nil {
 		updateFn()
 	}
+
+	go e.ensureMappedProgramsLoaded(mappings)
 }
 
 func (e *EPGEnricher) loadCustomMappingUpdated() {
@@ -494,7 +506,7 @@ func (e *EPGEnricher) SaveSources(sources []EPGSourceItem) {
 	e.saveConfigUnlocked()
 	e.mu.Unlock()
 
-	go e.RefreshAll(true)
+	go e.RefreshAll(false)
 }
 
 func (e *EPGEnricher) AddSource(name, urlStr string) EPGSourceItem {
@@ -510,7 +522,7 @@ func (e *EPGEnricher) AddSource(name, urlStr string) EPGSourceItem {
 	e.saveConfigUnlocked()
 	e.mu.Unlock()
 
-	go e.RefreshAll(true)
+	go e.RefreshAll(false)
 	return item
 }
 
@@ -764,45 +776,48 @@ func (e *EPGEnricher) cacheFilePath(sourceID string) string {
 	return filepath.Join(e.cacheDir, key+".xmltv")
 }
 
-func (e *EPGEnricher) cachedEPGStream(source EPGSourceItem, force bool) (io.ReadCloser, error) {
+func (e *EPGEnricher) cachedEPGStream(source EPGSourceItem, force bool) (io.ReadCloser, bool, error) {
 	if err := os.MkdirAll(e.cacheDir, 0755); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	path := e.cacheFilePath(source.ID)
 	if !force {
-		if info, err := os.Stat(path); err == nil && time.Since(info.ModTime()) < 4*time.Hour {
-			return os.Open(path)
+		if info, err := os.Stat(path); err == nil && time.Since(info.ModTime()) < epgCacheTTL {
+			f, openErr := os.Open(path)
+			return f, false, openErr
 		}
 	}
 	body, err := fetchEPGStream(source.URL)
 	if err != nil {
 		if _, statErr := os.Stat(path); statErr == nil {
-			return os.Open(path)
+			f, openErr := os.Open(path)
+			return f, false, openErr
 		}
-		return nil, err
+		return nil, false, err
 	}
 	tmp := path + ".tmp"
 	out, err := os.Create(tmp)
 	if err != nil {
 		body.Close()
-		return nil, err
+		return nil, false, err
 	}
 	_, copyErr := io.Copy(out, body)
 	body.Close()
 	closeErr := out.Close()
 	if copyErr != nil {
 		os.Remove(tmp)
-		return nil, copyErr
+		return nil, false, copyErr
 	}
 	if closeErr != nil {
 		os.Remove(tmp)
-		return nil, closeErr
+		return nil, false, closeErr
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		os.Remove(tmp)
-		return nil, err
+		return nil, false, err
 	}
-	return os.Open(path)
+	f, openErr := os.Open(path)
+	return f, openErr == nil, openErr
 }
 
 func isCatchAllEPGSource(source EPGSourceItem) bool {
@@ -863,20 +878,21 @@ func (e *EPGEnricher) refreshSources(force bool, onlyID string) {
 	if !force && onlyID == "" && len(activeSources) > 0 {
 		allFresh := true
 		e.mu.RLock()
+		hasInMemoryIndex := len(e.sourceChannels) > 0
 		for _, s := range activeSources {
-			if len(e.sourceChannels[s.ID]) == 0 {
+			if !hasInMemoryIndex || (len(e.sourceChannels[s.ID]) == 0 && s.LastUpdated.IsZero()) {
 				allFresh = false
 				break
 			}
 			info, err := os.Stat(e.cacheFilePath(s.ID))
-			if err != nil || time.Since(info.ModTime()) >= 4*time.Hour {
+			if err != nil || time.Since(info.ModTime()) >= epgCacheTTL {
 				allFresh = false
 				break
 			}
 		}
 		e.mu.RUnlock()
 		if allFresh {
-			log.Printf("[iptv-proxy] EPG sources are all up-to-date (< 4h), skipping refresh")
+			log.Printf("[iptv-proxy] EPG sources are all up-to-date (< 24h), skipping refresh")
 			return
 		}
 	}
@@ -887,6 +903,7 @@ func (e *EPGEnricher) refreshSources(force bool, onlyID string) {
 
 	// Step 1: Download / ensure disk cache in parallel (up to 4 concurrent downloads)
 	fetchErrors := make([]error, len(activeSources))
+	downloaded := make([]bool, len(activeSources))
 	var fetchWG sync.WaitGroup
 	sem := make(chan struct{}, 4)
 	for i, s := range activeSources {
@@ -895,13 +912,19 @@ func (e *EPGEnricher) refreshSources(force bool, onlyID string) {
 			defer fetchWG.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			e.setSourceProgress(src.ID, EPGSourceProgress{Stage: "downloading"})
-			rc, err := e.cachedEPGStream(src, force && (onlyID == "" || onlyID == src.ID))
+			forceFetch := force && (onlyID == "" || onlyID == src.ID)
+			if forceFetch {
+				e.setSourceProgress(src.ID, EPGSourceProgress{Stage: "downloading"})
+			} else if info, statErr := os.Stat(e.cacheFilePath(src.ID)); statErr != nil || time.Since(info.ModTime()) >= epgCacheTTL {
+				e.setSourceProgress(src.ID, EPGSourceProgress{Stage: "downloading"})
+			}
+			rc, wasDownloaded, err := e.cachedEPGStream(src, forceFetch)
 			if err != nil {
 				fetchErrors[idx] = err
 				e.setSourceProgress(src.ID, EPGSourceProgress{Stage: "error"})
 				return
 			}
+			downloaded[idx] = wasDownloaded
 			rc.Close()
 			e.setSourceProgress(src.ID, EPGSourceProgress{Stage: "queued"})
 		}(i, s)
@@ -927,14 +950,14 @@ func (e *EPGEnricher) refreshSources(force bool, onlyID string) {
 	for idx, s := range activeSources {
 		if errFetch := fetchErrors[idx]; errFetch != nil {
 			log.Printf("[iptv-proxy] Failed to download EPG %s: %v", s.URL, errFetch)
-			e.updateSourceStatus(s.ID, 0, 0, errFetch.Error())
+			e.updateSourceStatus(s.ID, 0, 0, errFetch.Error(), false)
 			continue
 		}
 
-		body, errOpen := e.cachedEPGStream(s, false)
+		body, _, errOpen := e.cachedEPGStream(s, false)
 		if errOpen != nil {
 			log.Printf("[iptv-proxy] Failed to open cached EPG %s: %v", s.URL, errOpen)
-			e.updateSourceStatus(s.ID, 0, 0, errOpen.Error())
+			e.updateSourceStatus(s.ID, 0, 0, errOpen.Error(), false)
 			e.setSourceProgress(s.ID, EPGSourceProgress{Stage: "error"})
 			continue
 		}
@@ -1059,7 +1082,7 @@ func (e *EPGEnricher) refreshSources(force bool, onlyID string) {
 		if errParse != nil {
 			errMsg = errParse.Error()
 		}
-		e.updateSourceStatus(s.ID, cCount, pCount, errMsg)
+		e.updateSourceStatus(s.ID, cCount, pCount, errMsg, downloaded[idx])
 		finalStage := "done"
 		if errParse != nil && cCount == 0 && pCount == 0 {
 			finalStage = "error"
@@ -1073,7 +1096,15 @@ func (e *EPGEnricher) refreshSources(force bool, onlyID string) {
 		})
 	}
 
-	e.mu.Lock()
+	if usedIDs, ok := e.collectUsedEPGChannelIDs(newIndex, categoryIndexes, newSourceIndexes); ok {
+		kept, dropped := pruneProgramMaps(usedIDs, newProgMap, categoryPrograms, newSourcePrograms)
+		log.Printf("[iptv-proxy] Pruned unused EPG schedules: kept %d active channel schedules, dropped %d unused", kept, dropped)
+		e.mu.Lock()
+		e.programsPruned = true
+	} else {
+		e.mu.Lock()
+		e.programsPruned = false
+	}
 	e.programsMap = newProgMap
 	e.channels = newChannels
 	e.channelIndex = newIndex
@@ -1093,7 +1124,7 @@ func (e *EPGEnricher) refreshSources(force bool, onlyID string) {
 	log.Printf("[iptv-proxy] External EPG index updated in %s: total %d unique channels, %d schedule entries ready.", time.Since(refreshStart).Truncate(time.Millisecond), len(newChannels), readyEntries)
 }
 
-func (e *EPGEnricher) updateSourceStatus(id string, cCount, pCount int, lastErr string) {
+func (e *EPGEnricher) updateSourceStatus(id string, cCount, pCount int, lastErr string, downloaded bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for i := range e.sources {
@@ -1101,7 +1132,9 @@ func (e *EPGEnricher) updateSourceStatus(id string, cCount, pCount int, lastErr 
 			if cCount > 0 || pCount > 0 {
 				e.sources[i].ChannelCount = cCount
 				e.sources[i].ProgramCount = pCount
-				e.sources[i].LastUpdated = time.Now()
+				if downloaded || e.sources[i].LastUpdated.IsZero() {
+					e.sources[i].LastUpdated = time.Now()
+				}
 			}
 			e.sources[i].LastError = lastErr
 			break
@@ -2306,4 +2339,247 @@ func xmlEscape(s string) string {
 	var b bytes.Buffer
 	_ = xml.EscapeText(&b, []byte(s))
 	return b.String()
+}
+
+func resolveIDInIndexes(
+	candidates []string,
+	used map[string]bool,
+	globalIndex map[string]string,
+	catIndexes map[string]map[string]string,
+	srcIndexes map[string]map[string]string,
+	preferredSourceID string,
+) {
+	if preferredSourceID != "" && srcIndexes != nil {
+		if idx := srcIndexes[preferredSourceID]; idx != nil {
+			for _, k := range candidates {
+				if k == "" {
+					continue
+				}
+				if cid := idx[k]; cid != "" {
+					used[cid] = true
+				}
+			}
+		}
+	}
+	for _, k := range candidates {
+		if k == "" {
+			continue
+		}
+		if cid := globalIndex[k]; cid != "" {
+			used[cid] = true
+		}
+		for _, grp := range []string{"AM", "EU"} {
+			if idx := catIndexes[grp]; idx != nil {
+				if cid := idx[k]; cid != "" {
+					used[cid] = true
+				}
+			}
+		}
+	}
+}
+
+func (e *EPGEnricher) collectUsedEPGChannelIDs(
+	globalIndex map[string]string,
+	catIndexes, srcIndexes map[string]map[string]string,
+) (map[string]bool, bool) {
+	e.mu.RLock()
+	provider := e.activeTargetsProvider
+	e.mu.RUnlock()
+	if provider == nil {
+		return nil, false
+	}
+
+	targets := provider()
+	if len(targets) == 0 {
+		return nil, false
+	}
+
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+
+	used := make(map[string]bool, len(targets)*2)
+	for _, mappedID := range e.customMappings {
+		if mappedID == "" {
+			continue
+		}
+		used[mappedID] = true
+		resolveIDInIndexes([]string{
+			mappedID,
+			strings.ToLower(strings.TrimSpace(mappedID)),
+			NormalizeEPGChannelKey(mappedID),
+		}, used, globalIndex, catIndexes, srcIndexes, "")
+	}
+
+	for _, t := range targets {
+		if t.EPGChannelID != "" {
+			used[t.EPGChannelID] = true
+		}
+		normName := NormalizeEPGChannelKey(t.Name)
+		candidates := []string{
+			t.EPGChannelID,
+			strings.ToLower(strings.TrimSpace(t.EPGChannelID)),
+			NormalizeEPGChannelKey(t.EPGChannelID),
+			normName,
+			fallbackNormChannelName(t.Name, normName),
+			extractBroadcastCallsignKey(t.Name, t.EPGChannelID),
+		}
+		preferredSrc := e.lookupCustomSourceLocked(t.OriginalID, t.VirtualID, t.Name)
+		resolveIDInIndexes(candidates, used, globalIndex, catIndexes, srcIndexes, preferredSrc)
+	}
+	return used, true
+}
+
+func pruneProgramMaps(
+	used map[string]bool,
+	progMap map[string][]EPGProgram,
+	catPrograms, srcPrograms map[string]map[string][]EPGProgram,
+) (kept, dropped int) {
+	for cid := range progMap {
+		if used[cid] {
+			kept++
+		} else {
+			delete(progMap, cid)
+			dropped++
+		}
+	}
+	for _, grpMap := range catPrograms {
+		for cid := range grpMap {
+			if !used[cid] {
+				delete(grpMap, cid)
+			}
+		}
+	}
+	for _, srcMap := range srcPrograms {
+		for cid := range srcMap {
+			if !used[cid] {
+				delete(srcMap, cid)
+			}
+		}
+	}
+	return kept, dropped
+}
+
+// PruneUnusedPrograms drops EPG schedules for unmapped/unused XMLTV channels from memory.
+func (e *EPGEnricher) PruneUnusedPrograms() {
+	if e == nil {
+		return
+	}
+	e.mu.RLock()
+	if e.programsPruned || len(e.programsMap) == 0 || e.activeTargetsProvider == nil {
+		e.mu.RUnlock()
+		return
+	}
+	globalIndex := e.channelIndex
+	catIndexes := e.categoryIndexes
+	srcIndexes := e.sourceIndexes
+	e.mu.RUnlock()
+
+	usedIDs, ok := e.collectUsedEPGChannelIDs(globalIndex, catIndexes, srcIndexes)
+	if !ok {
+		return
+	}
+
+	e.mu.Lock()
+	if e.programsPruned {
+		e.mu.Unlock()
+		return
+	}
+	kept, dropped := pruneProgramMaps(usedIDs, e.programsMap, e.categoryPrograms, e.sourcePrograms)
+	e.programsPruned = true
+	e.mu.Unlock()
+	log.Printf("[iptv-proxy] Pruned unused EPG schedules: kept %d active channel schedules, dropped %d unused", kept, dropped)
+}
+
+func (e *EPGEnricher) ensureMappedProgramsLoaded(mappings map[string]string) {
+	if e == nil || len(mappings) == 0 {
+		return
+	}
+	e.mu.RLock()
+	if !e.programsPruned {
+		e.mu.RUnlock()
+		return
+	}
+	missing := make(map[string]bool)
+	for _, targetID := range mappings {
+		if targetID == "" {
+			continue
+		}
+		if len(e.programsMap[targetID]) > 0 {
+			continue
+		}
+		foundInGroup := false
+		for _, grpMap := range e.categoryPrograms {
+			if len(grpMap[targetID]) > 0 {
+				foundInGroup = true
+				break
+			}
+		}
+		if !foundInGroup {
+			missing[targetID] = true
+		}
+	}
+	if len(missing) == 0 {
+		e.mu.RUnlock()
+		return
+	}
+
+	// Find which cached sources contain the missing channel IDs
+	var candidateSources []EPGSourceItem
+	for _, s := range e.sources {
+		if !s.Enabled {
+			continue
+		}
+		for _, ch := range e.sourceChannels[s.ID] {
+			if missing[ch.ID] {
+				candidateSources = append(candidateSources, s)
+				break
+			}
+		}
+	}
+	e.mu.RUnlock()
+
+	if len(candidateSources) == 0 {
+		return
+	}
+
+	now := time.Now()
+	windowStart := now.Add(-6 * time.Hour)
+	windowEnd := now.Add(36 * time.Hour)
+
+	for _, s := range candidateSources {
+		body, _, err := e.cachedEPGStream(s, false)
+		if err != nil {
+			continue
+		}
+		pMap := make(map[string][]EPGProgram)
+		cMap := make(map[string]EPGChannel)
+		idxMap := make(map[string]string)
+		_, _, _, _ = parseXMLTVStream(body, windowStart, windowEnd, s.Name, s.URL, nil, pMap, cMap, idxMap)
+		body.Close()
+
+		catGroup := epgSourceCategoryGroup(s)
+		e.mu.Lock()
+		if e.sourcePrograms[s.ID] == nil {
+			e.sourcePrograms[s.ID] = make(map[string][]EPGProgram)
+		}
+		for cid := range missing {
+			progs := pMap[cid]
+			if len(progs) == 0 {
+				continue
+			}
+			sort.Slice(progs, func(i, j int) bool {
+				return progs[i].Start.Before(progs[j].Start)
+			})
+			e.sourcePrograms[s.ID][cid] = progs
+			if catGroup == "" {
+				e.programsMap[cid] = progs
+			} else {
+				if e.categoryPrograms[catGroup] == nil {
+					e.categoryPrograms[catGroup] = make(map[string][]EPGProgram)
+				}
+				e.categoryPrograms[catGroup][cid] = progs
+			}
+		}
+		e.mu.Unlock()
+	}
 }

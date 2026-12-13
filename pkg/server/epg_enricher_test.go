@@ -245,3 +245,51 @@ func TestNormalizeEPGChannelKeyAndFallbackMatching(t *testing.T) {
 		t.Fatalf("expected 20:45 FR event to parse")
 	}
 }
+
+func TestPruneUnusedPrograms(t *testing.T) {
+	e := &EPGEnricher{
+		customMappings: map[string]string{"101": "mapped.id"},
+		channels: map[string]EPGChannel{
+			"used.id":   {ID: "used.id", DisplayNames: []string{"Used Channel"}},
+			"mapped.id": {ID: "mapped.id", DisplayNames: []string{"Mapped Channel"}},
+			"unused.id": {ID: "unused.id", DisplayNames: []string{"Unused Channel"}},
+		},
+		channelIndex: map[string]string{
+			"used.id":       "used.id",
+			"usedchannel":   "used.id",
+			"mapped.id":     "mapped.id",
+			"unused.id":     "unused.id",
+			"unusedchannel": "unused.id",
+		},
+		programsMap: map[string][]EPGProgram{
+			"used.id":   {{Title: "Used Show"}},
+			"mapped.id": {{Title: "Mapped Show"}},
+			"unused.id": {{Title: "Unused Show"}},
+		},
+		categoryPrograms: map[string]map[string][]EPGProgram{},
+		categoryIndexes:  map[string]map[string]string{},
+		sourcePrograms:   map[string]map[string][]EPGProgram{},
+		sourceIndexes:    map[string]map[string]string{},
+	}
+	e.SetActiveTargetsProvider(func() []StreamRoutingTarget {
+		return []StreamRoutingTarget{
+			{VirtualID: "100", OriginalID: "100", StreamType: "live", Name: "Used Channel", EPGChannelID: "used.id"},
+			{VirtualID: "101", OriginalID: "101", StreamType: "live", Name: "Custom Channel"},
+		}
+	})
+
+	e.PruneUnusedPrograms()
+
+	if len(e.programsMap["used.id"]) != 1 {
+		t.Fatalf("expected used.id programs to be kept")
+	}
+	if len(e.programsMap["mapped.id"]) != 1 {
+		t.Fatalf("expected mapped.id programs to be kept")
+	}
+	if _, exists := e.programsMap["unused.id"]; exists {
+		t.Fatalf("expected unused.id programs to be pruned")
+	}
+	if len(e.channels) != 3 {
+		t.Fatalf("expected channel metadata index to remain intact (3 channels), got %d", len(e.channels))
+	}
+}

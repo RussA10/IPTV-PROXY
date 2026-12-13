@@ -211,6 +211,7 @@ func NewServer(cfgData *config.ProxyConfig) (*Config, error) {
 	})
 	cfg.userManager = config.NewUserManager(usersPath, cfgData.User.String(), cfgData.Password.String())
 	cfg.epgEnricher = NewEPGEnricher(filepath.Join(dataDir, "epg_sources.json"), filepath.Join(dataDir, "epg_mappings.json"))
+	cfg.epgEnricher.SetActiveTargetsProvider(cfg.GetLiveStreamMetadataList)
 	cfg.epgEnricher.SetOnUpdate(func() {
 		cfg.InvalidateEPGCaches()
 	})
@@ -678,7 +679,11 @@ func (c *Config) RegisterStreamTargetsBatch(targets map[string]StreamRoutingTarg
 	if c.streamTypedRoutingMap == nil {
 		c.streamTypedRoutingMap = make(map[string]StreamRoutingTarget, len(targets))
 	}
+	hasLiveTarget := false
 	for k, v := range targets {
+		if v.StreamType == "live" {
+			hasLiveTarget = true
+		}
 		typedTarget := v
 		if typedTarget.StreamType != "" {
 			typedKey := typedTarget.StreamType + ":" + k
@@ -694,6 +699,9 @@ func (c *Config) RegisterStreamTargetsBatch(targets map[string]StreamRoutingTarg
 		c.streamRoutingMap[k] = untypedTarget
 	}
 	c.streamRoutingLock.Unlock()
+	if hasLiveTarget && c.epgEnricher != nil {
+		c.epgEnricher.PruneUnusedPrograms()
+	}
 }
 
 const maxPersistedSeriesEpisodes = 25000
