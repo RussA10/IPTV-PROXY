@@ -98,6 +98,7 @@ func (c *Config) adminRoutes(r *gin.RouterGroup) {
 	// API endpoints
 	admin.GET("/api/categories", c.adminGetCategories)
 	admin.POST("/api/filters", c.adminSaveFilters)
+	admin.DELETE("/api/music-channels/:id", c.adminDeleteMusicChannel)
 	admin.GET("/api/providers", c.adminGetProviders)
 	admin.POST("/api/providers", c.adminSaveProviders)
 	admin.POST("/api/providers/test", c.adminTestProviders)
@@ -503,6 +504,36 @@ func (c *Config) adminSaveFilters(ctx *gin.Context) {
 	xtreamM3uCacheLock.Unlock()
 
 	ctx.JSON(http.StatusOK, gin.H{"status": "success"})
+}
+
+func (c *Config) adminDeleteMusicChannel(ctx *gin.Context) {
+	id := strings.TrimSpace(ctx.Param("id"))
+	if id == "" {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "missing channel id"})
+		return
+	}
+	if c.ProxyConfig == nil || c.ProxyConfig.Filters == nil {
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "filters store not initialized"})
+		return
+	}
+	if err := c.ProxyConfig.Filters.ExcludeMusicChannel(id); err != nil {
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	// Invalidate caches so REFRESH / Xtream / M3U immediately reflect the removal
+	clearAllClientCaches()
+	if c.metadataCache != nil {
+		c.metadataCache.Clear()
+	}
+	if c.xmltvCache != nil {
+		c.xmltvCache.Clear()
+	}
+	xtreamM3uCacheLock.Lock()
+	xtreamM3uCache = make(map[string]cacheMeta)
+	xtreamM3uCacheLock.Unlock()
+
+	ctx.JSON(http.StatusOK, gin.H{"status": "ok", "excluded_id": id})
 }
 
 func (c *Config) adminGetProvider(ctx *gin.Context) {

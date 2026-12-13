@@ -1,6 +1,7 @@
 package server
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/pierre-emmanuelJ/iptv-proxy/pkg/config"
@@ -76,5 +77,36 @@ func TestIsMusicChannelName(t *testing.T) {
 		if got := IsMusicChannelName(tc.name); got != tc.want {
 			t.Errorf("IsMusicChannelName(%q) = %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestMusicChannelExclusionPersistence(t *testing.T) {
+	filtersPath := filepath.Join(t.TempDir(), "filters.json")
+	f := config.NewFilters(filtersPath)
+
+	if err := f.ExcludeMusicChannel("1124992"); err != nil {
+		t.Fatalf("ExcludeMusicChannel failed: %v", err)
+	}
+	if err := f.ExcludeMusicChannel("1124992"); err != nil {
+		t.Fatalf("duplicate ExcludeMusicChannel failed: %v", err)
+	}
+	if !f.IsMusicChannelExcluded("1124992") {
+		t.Fatalf("expected 1124992 to be excluded")
+	}
+	if f.IsMusicChannelExcluded("999999") {
+		t.Fatalf("did not expect 999999 to be excluded")
+	}
+
+	// Saving category filters with nil ExcludedMusicChannels must preserve existing exclusions.
+	if err := f.Save(config.FilterData{AllowedLiveCategories: []string{"MUSIC"}}); err != nil {
+		t.Fatalf("Save failed: %v", err)
+	}
+
+	reloaded := config.NewFilters(filtersPath)
+	if !reloaded.IsMusicChannelExcluded("1124992") {
+		t.Fatalf("expected 1124992 exclusion to persist across reload and category filter save")
+	}
+	if len(reloaded.GetExcludedMusicChannels()) != 1 {
+		t.Fatalf("expected 1 excluded music channel, got %d", len(reloaded.GetExcludedMusicChannels()))
 	}
 }

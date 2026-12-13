@@ -1276,7 +1276,11 @@
         .epg-tv-now-marker { position: absolute; z-index: 2; top: 0; bottom: 0; border-left: 2px solid var(--color-primary); pointer-events: none; }
         .epg-tv-now-marker span { position: absolute; top: -1px; left: 2px; padding: 1px 4px; border-radius: 3px; color: var(--bg-inset); background: var(--color-primary); font-weight: 700; white-space: nowrap; }
         .epg-tv-channel-list { max-height: 470px; overflow: auto; }
-        .epg-tv-channel-row { width: 100%; display: grid; grid-template-columns: 34px 36px minmax(150px, 220px) minmax(0, 1fr); gap: 10px; align-items: center; min-height: 66px; padding: 7px 12px; border: 0; border-bottom: 1px solid var(--border-divider); border-radius: 0; color: var(--text-primary); background: transparent; text-align: left; }
+        .epg-tv-channel-row { width: 100%; display: grid; grid-template-columns: 34px 36px minmax(150px, 220px) minmax(0, 1fr); gap: 10px; align-items: center; min-height: 66px; padding: 7px 12px; border: 0; border-bottom: 1px solid var(--border-divider); border-radius: 0; color: var(--text-primary); background: transparent; text-align: left; cursor: pointer; }
+        .epg-tv-channel-row.epg-tv-music-row { grid-template-columns: 58px 34px 36px minmax(150px, 220px) minmax(0, 1fr); }
+        .epg-tv-music-delete-btn { padding: 3px 6px; font-size: 10px; font-weight: 700; letter-spacing: .03em; border-radius: 4px; border: 1px solid var(--danger-border, rgba(239,68,68,.5)); background: var(--danger-soft, rgba(239,68,68,.15)); color: var(--danger, #f87171); cursor: pointer; text-align: center; }
+        .epg-tv-music-delete-btn:hover:not(:disabled) { background: rgba(239,68,68,.3); color: #fff; }
+        .epg-tv-music-delete-btn:disabled { opacity: .5; cursor: wait; }
         .epg-tv-channel-row:hover, .epg-tv-channel-row.selected { background: var(--bg-elevated); }
         /* "Show channels with no guide data" filter: rows whose guide just loaded stay 30s, then collapse smoothly. */
         .epg-tv-channel-row { max-height: 120px; transition: opacity .7s ease, max-height .7s ease, min-height .7s ease, padding .7s ease, border-width .7s ease, background-color .3s ease; }
@@ -1312,6 +1316,7 @@
             .epg-tv-guide-timebar { grid-template-columns: minmax(140px, 190px) minmax(280px, 1fr); }
             .epg-tv-channel-list { overflow-x: auto; }
             .epg-tv-channel-row { min-width: 680px; grid-template-columns: 25px 32px minmax(110px, 180px) minmax(300px, 1fr); gap: 6px; padding: 6px; }
+            .epg-tv-channel-row.epg-tv-music-row { grid-template-columns: 52px 25px 32px minmax(110px, 180px) minmax(300px, 1fr); }
             .epg-tv-timeline { min-width: 300px; }
         }
 
@@ -8647,13 +8652,58 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
             const updatedLabel = updatedAt ? new Date(updatedAt).toLocaleDateString() : '';
             const displayNum = isMusicView ? String(index + 1) : (stream.num || String(index + 1));
             const displayName = isMusicView ? (cleanMusicDisplayTitle(stream.name) || `Channel ${id}`) : (stream.name || `Channel ${id}`);
-            return `<button type="button" class="epg-tv-channel-row ${selected ? 'selected' : ''} ${epgGuideOnlyMissing && (epgGuideRevealUntil[id] || 0) > Date.now() ? 'epg-tv-row-found' : ''}" data-guide-stream="${escapeHtml(id)}"><span class="epg-tv-channel-number">${escapeHtml(displayNum)}</span>${logo ? `<img class="epg-tv-channel-logo" src="${escapeHtml(logo)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : '<span class="epg-tv-channel-logo" aria-hidden="true"></span>'}<strong class="epg-tv-channel-name" title="${escapeHtml(stream.name || '')}">${escapeHtml(displayName)}${updatedLabel ? `<small style="display:block;font-size:10px;font-weight:400;color:var(--text-secondary);">ADMIN UPDATED · ${escapeHtml(updatedLabel)}</small>` : ''}</strong><div class="epg-tv-timeline">${timeline}</div></button>`;
+            const rowClasses = `epg-tv-channel-row ${isMusicView ? 'epg-tv-music-row' : ''} ${selected ? 'selected' : ''} ${epgGuideOnlyMissing && (epgGuideRevealUntil[id] || 0) > Date.now() ? 'epg-tv-row-found' : ''}`;
+            const innerHtml = `${isMusicView ? `<button type="button" class="epg-tv-music-delete-btn" data-delete-music-channel="${escapeHtml(id)}" title="Retirer définitivement ce canal de MUSIC">DELETE</button>` : ''}<span class="epg-tv-channel-number">${escapeHtml(displayNum)}</span>${logo ? `<img class="epg-tv-channel-logo" src="${escapeHtml(logo)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : '<span class="epg-tv-channel-logo" aria-hidden="true"></span>'}<strong class="epg-tv-channel-name" title="${escapeHtml(stream.name || '')}">${escapeHtml(displayName)}${updatedLabel ? `<small style="display:block;font-size:10px;font-weight:400;color:var(--text-secondary);">ADMIN UPDATED · ${escapeHtml(updatedLabel)}</small>` : ''}</strong><div class="epg-tv-timeline">${timeline}</div>`;
+            if (isMusicView) {
+                return `<div role="button" tabindex="0" class="${rowClasses}" data-guide-stream="${escapeHtml(id)}">${innerHtml}</div>`;
+            }
+            return `<button type="button" class="${rowClasses}" data-guide-stream="${escapeHtml(id)}">${innerHtml}</button>`;
         }).join('');
-        rows.querySelectorAll('[data-guide-stream]').forEach(button => button.addEventListener('click', () => {
-            const stream = visibleChannels.find(item => getEPGCompareStreamID(item) === button.dataset.guideStream);
-            if (stream) selectEPGGuideChannel(stream);
+        rows.querySelectorAll('[data-delete-music-channel]').forEach(delBtn => delBtn.addEventListener('click', (event) => {
+            event.stopPropagation();
+            deleteMusicChannel(delBtn.dataset.deleteMusicChannel, delBtn);
         }));
+        rows.querySelectorAll('[data-guide-stream]').forEach(button => {
+            button.addEventListener('click', () => {
+                const stream = visibleChannels.find(item => getEPGCompareStreamID(item) === button.dataset.guideStream);
+                if (stream) selectEPGGuideChannel(stream);
+            });
+            if (button.tagName !== 'BUTTON') {
+                button.addEventListener('keydown', (event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        const stream = visibleChannels.find(item => getEPGCompareStreamID(item) === button.dataset.guideStream);
+                        if (stream) selectEPGGuideChannel(stream);
+                    }
+                });
+            }
+        });
         loadEPGGuideSchedules(visibleChannels);
+    }
+
+    async function deleteMusicChannel(streamId, button) {
+        if (!streamId) return;
+        if (button) {
+            button.disabled = true;
+            button.textContent = '...';
+        }
+        try {
+            const res = await fetch(`/admin/api/music-channels/${encodeURIComponent(streamId)}`, { method: 'DELETE' });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+            state.epgLiveStreams = (state.epgLiveStreams || []).filter(s => getEPGCompareStreamID(s) !== String(streamId));
+            if (state.epgCompareSelectedStream && getEPGCompareStreamID(state.epgCompareSelectedStream) === String(streamId)) {
+                state.epgCompareSelectedStream = null;
+            }
+            renderEPGProviderTVGuide();
+            showToast('Channel permanently removed from MUSIC', 'success');
+        } catch (err) {
+            if (button) {
+                button.disabled = false;
+                button.textContent = 'DELETE';
+            }
+            showToast('Failed to delete channel: ' + err.message, 'error');
+        }
     }
 
     function getEPGGuideWindowStart(timestamp = Date.now()) {

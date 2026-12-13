@@ -105,6 +105,78 @@ var BuiltInEPGPresets = []EPGSourceItem{
 		URL:     "https://epgshare01.online/epgshare01/epg_ripper_FR1.xml.gz",
 		Enabled: false,
 	},
+	{
+		ID:      "preset_uk",
+		Name:    "🇬🇧 United Kingdom (epgshare01)",
+		URL:     "https://epgshare01.online/epgshare01/epg_ripper_UK1.xml.gz",
+		Enabled: false,
+	},
+	{
+		ID:      "preset_de",
+		Name:    "🇩🇪 Germany (epgshare01)",
+		URL:     "https://epgshare01.online/epgshare01/epg_ripper_DE1.xml.gz",
+		Enabled: false,
+	},
+	{
+		ID:      "preset_es",
+		Name:    "🇪🇸 Spain (epgshare01)",
+		URL:     "https://epgshare01.online/epgshare01/epg_ripper_ES1.xml.gz",
+		Enabled: false,
+	},
+	{
+		ID:      "preset_nl",
+		Name:    "🇳🇱 Netherlands (epgshare01)",
+		URL:     "https://epgshare01.online/epgshare01/epg_ripper_NL1.xml.gz",
+		Enabled: false,
+	},
+	{
+		ID:      "preset_ch",
+		Name:    "🇨🇭 Switzerland (epgshare01)",
+		URL:     "https://epgshare01.online/epgshare01/epg_ripper_CH1.xml.gz",
+		Enabled: false,
+	},
+	{
+		ID:      "preset_pt",
+		Name:    "🇵🇹 Portugal (epgshare01)",
+		URL:     "https://epgshare01.online/epgshare01/epg_ripper_PT1.xml.gz",
+		Enabled: false,
+	},
+	{
+		ID:      "preset_ro",
+		Name:    "🇷🇴 Romania (epgshare01)",
+		URL:     "https://epgshare01.online/epgshare01/epg_ripper_RO1.xml.gz",
+		Enabled: false,
+	},
+	{
+		ID:      "preset_pl",
+		Name:    "🇵🇱 Poland (epgshare01)",
+		URL:     "https://epgshare01.online/epgshare01/epg_ripper_PL1.xml.gz",
+		Enabled: false,
+	},
+	{
+		ID:      "preset_be",
+		Name:    "🇧🇪 Belgium (epgshare01)",
+		URL:     "https://epgshare01.online/epgshare01/epg_ripper_BE1.xml.gz",
+		Enabled: false,
+	},
+	{
+		ID:      "preset_fi",
+		Name:    "🇫🇮 Finland (epgshare01)",
+		URL:     "https://epgshare01.online/epgshare01/epg_ripper_FI1.xml.gz",
+		Enabled: false,
+	},
+	{
+		ID:      "preset_no",
+		Name:    "🇳🇴 Norway (epgshare01)",
+		URL:     "https://epgshare01.online/epgshare01/epg_ripper_NO1.xml.gz",
+		Enabled: false,
+	},
+	{
+		ID:      "preset_tr",
+		Name:    "🇹🇷 Turkey (epgshare01)",
+		URL:     "https://epgshare01.online/epgshare01/epg_ripper_TR1.xml.gz",
+		Enabled: false,
+	},
 }
 
 // EPGEnricher downloads, parses, indexes, and merges external XMLTV EPG sources.
@@ -1041,23 +1113,47 @@ func (e *EPGEnricher) updateSourceStatus(id string, cCount, pCount int, lastErr 
 var (
 	xmltvCountrySuffixRe   = regexp.MustCompile(`\.([A-Z]{2})[0-9]?$`)
 	bracketedTagRe         = regexp.MustCompile(`[\[\(][^\]\)]*[\]\)]`)
-	xmltvCallsignSuffixRe  = regexp.MustCompile(`^([KW][A-Z]{2,3}|C[A-Z]{3})-(DT|CD|LD|LP|TV)$`)
-	channelCallsignParenRe = regexp.MustCompile(`(?i)[\(\[]\s*([KW][A-Z]{2,3}(?:-?(?:DT|CD|LD)[0-9]?)?)\s*[\)\]]`)
-	epgIDCallsignSuffixRe  = regexp.MustCompile(`(?:^|[^A-Z]|ABC|CBS|NBC|FOX|CW|PBS|ION|UNIVISION[0-9]*|TELEMUNDO[0-9]*)([KW][A-Z]{3})$`)
+	xmltvCallsignSuffixRe  = regexp.MustCompile(`^([KW][A-Z]{2,3}|C[A-Z]{3})-(DT|CD|LD|LP|TV)[0-9]?$`)
+	channelCallsignParenRe = regexp.MustCompile(`(?i)[\(\[]\s*([KW][A-Z]{2,3}(?:[-\s]?(?:DT|CD|LD|LP|TV)[0-9]?)?)(?:\s*/\s*[KW][A-Z]{2,3}(?:[-\s]?(?:DT|CD|LD|LP|TV)[0-9]?)?)*\s*[\)\]]`)
+	epgIDCallsignSuffixRe  = regexp.MustCompile(`(?:^|[^A-Z]|ABC|CBS|NBC|FOX|CW|PBS|ION|UNIVISION[0-9]*|TELEMUNDO[0-9]*)([KW][A-Z]{3})(?:TV|DT[0-9]?|CD|LD|LP)?$`)
+	bareCallsignRe         = regexp.MustCompile(`\b([KW][A-Z]{3})\b`)
+	bareCallsignStopwords  = map[string]bool{
+		"KIDS": true, "KING": true, "KISS": true, "KEEP": true, "KEEN": true, "KEYS": true,
+		"KICK": true, "KILL": true, "KIND": true, "KITE": true, "KNEE": true, "KNEW": true,
+		"KNIT": true, "KNOW": true, "WEST": true, "WILD": true, "WORK": true, "WARM": true,
+		"WAVE": true, "WISE": true, "WOOD": true, "WINE": true, "WALL": true, "WEEK": true,
+		"WIDE": true, "WIND": true, "WIRE": true, "WORD": true, "WISH": true, "WOLF": true,
+		"WIFE": true, "WASH": true, "WAIT": true, "WALK": true, "WANT": true, "WARD": true,
+		"WARP": true, "WAYS": true, "WEAR": true, "WEED": true, "WELL": true, "WERE": true,
+		"WHAT": true, "WHEN": true, "WHOM": true, "WILL": true, "WINS": true, "WITH": true,
+		"WONT": true, "WOOL": true, "WORN": true, "WRAP": true, "WRIT": true,
+	}
 )
+
+func normalizeMatchedCallsign(cs string) string {
+	cs = strings.ToUpper(strings.TrimSpace(cs))
+	cs = strings.ReplaceAll(cs, " ", "-")
+	if base := xmltvCallsignSuffixRe.FindStringSubmatch(cs); base != nil {
+		return strings.ToLower(base[1])
+	}
+	return NormalizeEPGChannelKey(cs)
+}
 
 func extractBroadcastCallsignKey(channelName, origEPGID string) string {
 	if m := channelCallsignParenRe.FindStringSubmatch(channelName); m != nil {
-		cs := strings.ToUpper(m[1])
-		if base := xmltvCallsignSuffixRe.FindStringSubmatch(cs); base != nil {
-			return strings.ToLower(base[1])
-		}
-		return NormalizeEPGChannelKey(cs)
+		return normalizeMatchedCallsign(m[1])
 	}
 	if origEPGID != "" {
 		cleaned := stripXMLTVCountrySuffix(strings.ToUpper(strings.TrimSpace(origEPGID)))
 		if m := epgIDCallsignSuffixRe.FindStringSubmatch(cleaned); m != nil {
 			return strings.ToLower(m[1])
+		}
+	}
+	if matches := bareCallsignRe.FindAllStringSubmatch(strings.ToUpper(channelName), -1); len(matches) > 0 {
+		for _, m := range matches {
+			if !bareCallsignStopwords[m[1]] {
+				return strings.ToLower(m[1])
+			}
 		}
 	}
 	return ""
@@ -1249,6 +1345,8 @@ func NormalizeEPGChannelKey(s string) string {
 		return "meteomedia"
 	case strings.Contains(res, "canal+") || strings.Contains(res, "canalplus"):
 		return "canalplus"
+	case res == "chektv" || strings.HasPrefix(res, "chekvancouver"):
+		return "chek"
 	}
 
 	return res
@@ -1925,7 +2023,7 @@ func (e *EPGEnricher) lookupProgramsForTargetLocked(target StreamRoutingTarget, 
 
 var (
 	liveEventDateRe = regexp.MustCompile(`(?i)\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|SEPT|OCT|NOV|DEC)\s+(\d{1,2})\b`)
-	liveEventTimeRe = regexp.MustCompile(`(?i)\b(\d{1,2}):(\d{2})\s*(AM|PM)?\s*(ET|EST|EDT|CT|CST|CDT|MT|MST|MDT|PT|PST|PDT|UK|GMT|BST|CET|CEST|UTC)\b`)
+	liveEventTimeRe = regexp.MustCompile(`(?i)\b(\d{1,2}):(\d{2})\s*(AM|PM)?\s*(ET|EST|EDT|CT|CST|CDT|MT|MST|MDT|PT|PST|PDT|UK|GMT|BST|CET|CEST|FR|PAR|PARIS|UTC)\b`)
 	liveEventCombat = regexp.MustCompile(`(?i)\b(FURY|JOSHUA|BOXING|UFC|BKFC|ARES|MMA|PPV|WRESTLE|FIGHT|BELLATOR|PFL)\b`)
 )
 
@@ -1956,7 +2054,7 @@ func resolveEventLocation(tzCode string) *time.Location {
 			return loc
 		}
 		return time.FixedZone("UK", 0)
-	case "CET", "CEST":
+	case "CET", "CEST", "FR", "PAR", "PARIS":
 		if loc, err := time.LoadLocation("Europe/Paris"); err == nil {
 			return loc
 		}
@@ -2058,7 +2156,7 @@ func ParseLiveEventFromChannelName(channelName string, now time.Time) []EPGProgr
 	endTime := startTime.Add(duration)
 
 	nowUTC := now.UTC()
-	if endTime.Before(nowUTC.Add(-6*time.Hour)) || startTime.After(nowUTC.Add(48*time.Hour)) {
+	if endTime.Before(nowUTC.Add(-6*time.Hour)) || startTime.After(nowUTC.Add(14*24*time.Hour)) {
 		return nil
 	}
 

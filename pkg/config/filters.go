@@ -14,6 +14,7 @@ type FilterData struct {
 	AllowedLiveCategories   []string `json:"allowed_live_categories"`
 	AllowedVODCategories    []string `json:"allowed_vod_categories"`
 	AllowedSeriesCategories []string `json:"allowed_series_categories"`
+	ExcludedMusicChannels   []string `json:"excluded_music_channels,omitempty"`
 }
 
 type Filters struct {
@@ -68,8 +69,15 @@ func (f *Filters) Save(data FilterData) error {
 	f.Lock()
 	defer f.Unlock()
 
+	if data.ExcludedMusicChannels == nil && len(f.Data.ExcludedMusicChannels) > 0 {
+		data.ExcludedMusicChannels = append([]string(nil), f.Data.ExcludedMusicChannels...)
+	}
 	f.Data = data
 
+	return f.saveUnlocked()
+}
+
+func (f *Filters) saveUnlocked() error {
 	bytes, err := json.MarshalIndent(f.Data, "", "  ")
 	if err != nil {
 		return err
@@ -85,9 +93,46 @@ func (f *Filters) Save(data FilterData) error {
 		log.Printf("[iptv-proxy] error writing filters file at %s: %v", f.Path, err)
 		return err
 	}
-	log.Printf("[iptv-proxy] Saved filters to %s successfully (%d live, %d vod, %d series allowed)",
-		f.Path, len(f.Data.AllowedLiveCategories), len(f.Data.AllowedVODCategories), len(f.Data.AllowedSeriesCategories))
+	log.Printf("[iptv-proxy] Saved filters to %s successfully (%d live, %d vod, %d series allowed, %d music excluded)",
+		f.Path, len(f.Data.AllowedLiveCategories), len(f.Data.AllowedVODCategories), len(f.Data.AllowedSeriesCategories), len(f.Data.ExcludedMusicChannels))
 	return nil
+}
+
+func (f *Filters) GetExcludedMusicChannels() []string {
+	f.RLock()
+	defer f.RUnlock()
+	return append([]string(nil), f.Data.ExcludedMusicChannels...)
+}
+
+func (f *Filters) IsMusicChannelExcluded(streamID string) bool {
+	id := strings.TrimSpace(streamID)
+	if id == "" {
+		return false
+	}
+	f.RLock()
+	defer f.RUnlock()
+	for _, ex := range f.Data.ExcludedMusicChannels {
+		if strings.TrimSpace(ex) == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *Filters) ExcludeMusicChannel(streamID string) error {
+	id := strings.TrimSpace(streamID)
+	if id == "" {
+		return nil
+	}
+	f.Lock()
+	defer f.Unlock()
+	for _, ex := range f.Data.ExcludedMusicChannels {
+		if strings.TrimSpace(ex) == id {
+			return nil
+		}
+	}
+	f.Data.ExcludedMusicChannels = append(f.Data.ExcludedMusicChannels, id)
+	return f.saveUnlocked()
 }
 
 func (f *Filters) IsAllowed(categoryType string, categoryName string) bool {
