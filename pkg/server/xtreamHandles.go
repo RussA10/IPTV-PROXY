@@ -248,7 +248,7 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 					}
 					if isMusicCat {
 						virtualID, musicTrack := registerAndBuildTrack(stream.ID, stream.Name, stream.EPGChannelID, stream.Icon, category.Name, VirtualMusicCategoryName)
-						if !seenMusicTrack[virtualID] {
+						if !seenMusicTrack[virtualID] && !c.ProxyConfig.Filters.IsMusicChannelExcluded(virtualID) && !c.ProxyConfig.Filters.IsMusicChannelExcluded(fmt.Sprint(stream.ID)) {
 							seenMusicTrack[virtualID] = true
 							musicTracks = append(musicTracks, musicTrack)
 						}
@@ -265,7 +265,7 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 						}
 						catName := catNameByID[int64(stream.CategoryID)]
 						virtualID, musicTrack := registerAndBuildTrack(stream.ID, stream.Name, stream.EPGChannelID, stream.Icon, catName, VirtualMusicCategoryName)
-						if !seenMusicTrack[virtualID] {
+						if !seenMusicTrack[virtualID] && !c.ProxyConfig.Filters.IsMusicChannelExcluded(virtualID) && !c.ProxyConfig.Filters.IsMusicChannelExcluded(fmt.Sprint(stream.ID)) {
 							seenMusicTrack[virtualID] = true
 							musicTracks = append(musicTracks, musicTrack)
 						}
@@ -2335,6 +2335,10 @@ func (c *Config) buildVirtualMusicLiveStreams(enabled []config.ProviderItem) ([]
 			}
 
 			if seen[virtualID] {
+				return
+			}
+			if c.ProxyConfig != nil && c.ProxyConfig.Filters != nil &&
+				(c.ProxyConfig.Filters.IsMusicChannelExcluded(virtualID) || c.ProxyConfig.Filters.IsMusicChannelExcluded(rawID)) {
 				return
 			}
 			seen[virtualID] = true

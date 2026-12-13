@@ -212,4 +212,36 @@ func TestNormalizeEPGChannelKeyAndFallbackMatching(t *testing.T) {
 	if !strings.Contains(upcoming.Title, "Dec 13") {
 		t.Fatalf("expected Upcoming title to include date Dec 13, got %q", upcoming.Title)
 	}
+
+	// Regression cases from epg_missing_channels_NEW3.json
+	callsignCases := []struct {
+		name      string
+		origEPGID string
+		want      string
+	}{
+		{"US - CW 09 CHICAGO (WGN-TV) HD", "", "wgn"},
+		{"US - ABC 29 LAKE CHARLES  (KVHP DT) HD", "", "kvhp"},
+		{"US - MYTV 17 MISSOULA (KTMF-DT2) HD", "", "ktmf"},
+		{"US - CW 31 BURLINGTON (WNNE/WPTZ) HD", "", "wnne"},
+		{"US - WPIX 11 New York HD", "", "wpix"},
+		{"US - ABC 13 HOUSTON HD ◉", "abc13ktrktv.us", "ktrk"},
+		{"US - KIDS TV HD", "", ""},
+	}
+	for _, tc := range callsignCases {
+		if got := extractBroadcastCallsignKey(tc.name, tc.origEPGID); got != tc.want {
+			t.Fatalf("extractBroadcastCallsignKey(%q, %q) = %q, want %q", tc.name, tc.origEPGID, got, tc.want)
+		}
+	}
+
+	if NormalizeEPGChannelKey("CA - CHEK TV HD") != "chek" || NormalizeEPGChannelKey("CHEK VANCOUVER.ca") != "chek" {
+		t.Fatalf("expected CHEK TV and CHEK VANCOUVER.ca to normalize to chek")
+	}
+
+	dec13Now := time.Date(2026, time.December, 13, 12, 17, 0, 0, etLoc)
+	if progs := ParseLiveEventFromChannelName("CA - CBC PPV 25 : PWHL ON CBC: OTTAWA CHARGE AT MONTRÉAL VICTOIRE DEC 26 – 02:00 PM ET / 07:00 PM UK", dec13Now); len(progs) != 2 {
+		t.Fatalf("expected multi-day future event DEC 26 to parse into Upcoming + Event, got %d", len(progs))
+	}
+	if progs := ParseLiveEventFromChannelName("AR - OLYMPIQUE LYONNAIS VS OLYMPIQUE MARSEILLE 20:45 FR", dec13Now); len(progs) == 0 {
+		t.Fatalf("expected 20:45 FR event to parse")
+	}
 }
