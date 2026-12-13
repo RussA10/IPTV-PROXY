@@ -120,3 +120,96 @@ func TestParseLiveEventFromChannelName(t *testing.T) {
 		t.Fatalf("expected normal channel to return nil, got %+v", normal)
 	}
 }
+
+func TestNormalizeEPGChannelKeyAndFallbackMatching(t *testing.T) {
+	normCases := []struct {
+		in   string
+		want string
+	}{
+		{"UK - BBC ONE HD", "bbcone"},
+		{"NL - COMEDY CENTRAL FHD", "comedycentral"},
+		{"SE - TV10 8K", "tv10"},
+		{"ALB - NATIONAL GEOGRAPHIC HD", "nationalgeographic"},
+		{"LAT - TUDN HD", "tudn"},
+		{"TSN1.ca2", "tsn1"},
+		{"comedycentral.nl", "comedycentral"},
+		{"Pluto.tv", "plutotv"},
+		{"VIP - EN : TSN 1 FHD", "tsn1"},
+	}
+
+	for _, tc := range normCases {
+		if got := NormalizeEPGChannelKey(tc.in); got != tc.want {
+			t.Fatalf("NormalizeEPGChannelKey(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	index := map[string]string{
+		"univision14":           "Univision14.us2",
+		"bbcone":                "BBC.One.uk1",
+		"comedycentral":         "ComedyCentral.nl",
+		"univision45newyork":    "Univision45NY.us",
+		"pink film":             "PinkFilm.rs",
+	}
+
+	if got := matchChannelIndex(index, "", NormalizeEPGChannelKey("US - UNIVISION 14 HD [SAN FRANCISCO]"), fallbackNormChannelName("US - UNIVISION 14 HD [SAN FRANCISCO]", NormalizeEPGChannelKey("US - UNIVISION 14 HD [SAN FRANCISCO]")), ""); got != "Univision14.us2" {
+		t.Fatalf("expected fallback bracket strip to match Univision14.us2, got %q", got)
+	}
+	if got := matchChannelIndex(index, "", NormalizeEPGChannelKey("UK - BBC ONE HD"), "", ""); got != "BBC.One.uk1" {
+		t.Fatalf("expected UK - BBC ONE HD to match BBC.One.uk1, got %q", got)
+	}
+	if got := matchChannelIndex(index, "comedycentral.nl", NormalizeEPGChannelKey("NL - COMEDY CENTRAL HEVC"), "", ""); got != "ComedyCentral.nl" {
+		t.Fatalf("expected comedycentral.nl to match ComedyCentral.nl, got %q", got)
+	}
+	if got := matchChannelIndex(index, "Pink Film", "", "", ""); got != "PinkFilm.rs" {
+		t.Fatalf("expected case-insensitive origEPGID Pink Film to match PinkFilm.rs, got %q", got)
+	}
+
+	// Callsign extraction & -DT suffix indexing
+	xmlLocals := `<?xml version="1.0" encoding="UTF-8"?>
+<tv>
+  <channel id="KSTP-DT.us_locals1"><display-name lang="en">KSTP-DT</display-name></channel>
+  <channel id="KDTV-CD.us_locals1"><display-name lang="en">KDTV-CD</display-name></channel>
+  <channel id="KDTV-DT.us_locals1"><display-name lang="en">KDTV-DT</display-name></channel>
+  <programme start="20261209170000 +0000" stop="20261209180000 +0000" channel="KSTP-DT.us_locals1"><title>Local News</title></programme>
+  <programme start="20261209170000 +0000" stop="20261209180000 +0000" channel="KDTV-CD.us_locals1"><title>CD Feed</title></programme>
+  <programme start="20261209170000 +0000" stop="20261209180000 +0000" channel="KDTV-DT.us_locals1"><title>Univision 14 News</title></programme>
+</tv>`
+	winStart := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	winEnd := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	pMap, cMap, idxMap := map[string][]EPGProgram{}, map[string]EPGChannel{}, map[string]string{}
+	if _, _, _, err := parseXMLTVStream(strings.NewReader(xmlLocals), winStart, winEnd, "US_LOCALS1", "https://example.com/locals.xml.gz", nil, pMap, cMap, idxMap); err != nil {
+		t.Fatalf("parseXMLTVStream locals failed: %v", err)
+	}
+	if got := matchChannelIndex(idxMap, "ABC ST PAUL MN KSTP", NormalizeEPGChannelKey("US - ABC 05 MINNEAPOLIS MN (KSTP) HD"), "", extractBroadcastCallsignKey("US - ABC 05 MINNEAPOLIS MN (KSTP) HD", "ABC ST PAUL MN KSTP")); got != "KSTP-DT.us_locals1" {
+		t.Fatalf("expected KSTP callsign match to KSTP-DT.us_locals1, got %q", got)
+	}
+	if got := matchChannelIndex(idxMap, "univision14kdtv.us", NormalizeEPGChannelKey("US - UNIVISION 14 HD [SAN FRANCISCO]"), "", extractBroadcastCallsignKey("US - UNIVISION 14 HD [SAN FRANCISCO]", "univision14kdtv.us")); got != "KDTV-DT.us_locals1" {
+		t.Fatalf("expected univision14kdtv.us to prefer KDTV-DT.us_locals1, got %q", got)
+	}
+
+	// Live event with "/" inside the matchup title before the date/time
+	etLoc := resolveEventLocation("ET")
+	now := time.Date(2026, time.December, 11, 23, 20, 0, 0, etLoc)
+	espnProgs := ParseLiveEventFromChannelName("US - ESPN+ 441 : NCAA WOMEN'S BASKETBALL – CLEM @ WAKE / PITT @ GT DEC 13 – 2:00 PM ET / 7:00 PM UK", now)
+	if len(espnProgs) == 0 {
+		t.Fatalf("expected ESPN+ multi-game title with slash to parse into programmes")
+	}
+	mainEvt := espnProgs[len(espnProgs)-1]
+	if mainEvt.Title != "NCAA WOMEN'S BASKETBALL – CLEM @ WAKE / PITT @ GT" {
+		t.Fatalf("unexpected parsed title: %q", mainEvt.Title)
+	}
+
+	// Event ~39h in the future must still have an Upcoming programme covering "now"
+	lateNow := time.Date(2026, time.December, 11, 23, 58, 0, 0, etLoc)
+	futureProgs := ParseLiveEventFromChannelName("US - ESPN+ 487 : E TEXAS A&M @ LOUISIANA TECH DEC 13 – 3:01 PM ET / 8:01 PM UK", lateNow)
+	if len(futureProgs) != 2 {
+		t.Fatalf("expected 2 programmes (Upcoming + Event), got %d", len(futureProgs))
+	}
+	upcoming := futureProgs[0]
+	if upcoming.Start.After(lateNow) || !upcoming.End.After(lateNow) {
+		t.Fatalf("expected Upcoming programme [%v, %v] to cover now (%v)", upcoming.Start, upcoming.End, lateNow)
+	}
+	if !strings.Contains(upcoming.Title, "Dec 13") {
+		t.Fatalf("expected Upcoming title to include date Dec 13, got %q", upcoming.Title)
+	}
+}

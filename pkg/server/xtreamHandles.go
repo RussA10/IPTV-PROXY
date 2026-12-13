@@ -171,14 +171,68 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 		}
 
 		// 1. Live Categories & Streams
+		includeVirtualMusic := c.ProxyConfig.Filters.IsAllowed("live", VirtualMusicCategoryName)
+		seenMusicTrack := make(map[string]bool)
+		var musicTracks []m3u.Track
 		liveCat, err := client.GetLiveCategories()
 		if err == nil {
+			catNameByID := make(map[int64]string, len(liveCat))
+			for _, category := range liveCat {
+				catNameByID[int64(category.ID)] = category.Name
+			}
+
+			registerAndBuildTrack := func(streamID interface{}, streamName, streamEPGID, streamIcon, catName, groupTitle string) (string, m3u.Track) {
+				origID := fmt.Sprint(streamID)
+				var virtualID string
+				origNum, numErr := strconv.Atoi(origID)
+				if numErr == nil && provIdx > 0 {
+					virtualID = strconv.Itoa(EncodeVirtualStreamID(provIdx, origNum))
+				} else if provIdx > 0 {
+					virtualID = fmt.Sprintf("p%d_%s", provIdx, origID)
+				} else {
+					virtualID = origID
+				}
+
+				epgID := streamEPGID
+				epgGroup := epgGroupFromCategoryName(catName)
+				if c.epgEnricher != nil {
+					epgID = c.epgEnricher.ResolveChannelEPGIDForIDs(origID, virtualID, streamName, epgID, epgGroup)
+				}
+
+				c.RegisterStreamTarget(virtualID, StreamRoutingTarget{
+					ProviderIndex: provIdx,
+					VirtualID:     virtualID,
+					OriginalID:    origID,
+					StreamType:    "live",
+					Name:          streamName,
+					Icon:          streamIcon,
+					EPGChannelID:  epgID,
+					CategoryGroup: epgGroup,
+				})
+
+				track := m3u.Track{Name: streamName, Length: -1, URI: "", Tags: nil}
+				if epgID != "" {
+					track.Tags = append(track.Tags, m3u.Tag{Name: "tvg-id", Value: epgID})
+				}
+				if streamName != "" {
+					track.Tags = append(track.Tags, m3u.Tag{Name: "tvg-name", Value: streamName})
+				}
+				if streamIcon != "" {
+					track.Tags = append(track.Tags, m3u.Tag{Name: "tvg-logo", Value: streamIcon})
+				}
+				track.Tags = append(track.Tags, m3u.Tag{Name: "group-title", Value: groupTitle})
+				track.URI = fmt.Sprintf("%s/%s%s/%s/%s%s", prov.XtreamBaseURL, livePrefix, prov.XtreamUser, prov.XtreamPassword, virtualID, ext)
+				return virtualID, track
+			}
+
 			for _, category := range liveCat {
 				catDisplayName := category.Name
 				if len(enabled) > 1 {
 					catDisplayName = fmt.Sprintf("[%s] %s", prov.Name, category.Name)
 				}
-				if !c.ProxyConfig.Filters.IsAllowed("live", category.Name) && !c.ProxyConfig.Filters.IsAllowed("live", catDisplayName) {
+				isAllowedCat := c.ProxyConfig.Filters.IsAllowed("live", category.Name) || c.ProxyConfig.Filters.IsAllowed("live", catDisplayName)
+				isMusicCat := includeVirtualMusic && IsMusicCategoryName(category.Name)
+				if !isAllowedCat && !isMusicCat {
 					continue
 				}
 
@@ -188,49 +242,45 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 				}
 
 				for _, stream := range live {
-					track := m3u.Track{Name: stream.Name, Length: -1, URI: "", Tags: nil}
-					origID := fmt.Sprint(stream.ID)
-					var virtualID string
-					origNum, numErr := strconv.Atoi(origID)
-					if numErr == nil && provIdx > 0 {
-						virtualID = strconv.Itoa(EncodeVirtualStreamID(provIdx, origNum))
-					} else if provIdx > 0 {
-						virtualID = fmt.Sprintf("p%d_%s", provIdx, origID)
-					} else {
-						virtualID = origID
+					if isAllowedCat {
+						_, track := registerAndBuildTrack(stream.ID, stream.Name, stream.EPGChannelID, stream.Icon, category.Name, catDisplayName)
+						playlist.Tracks = append(playlist.Tracks, track)
 					}
-
-					epgID := stream.EPGChannelID
-					epgGroup := epgGroupFromCategoryName(category.Name)
-					if c.epgEnricher != nil {
-						epgID = c.epgEnricher.ResolveChannelEPGIDForIDs(origID, virtualID, stream.Name, epgID, epgGroup)
+					if isMusicCat {
+						virtualID, musicTrack := registerAndBuildTrack(stream.ID, stream.Name, stream.EPGChannelID, stream.Icon, category.Name, VirtualMusicCategoryName)
+						if !seenMusicTrack[virtualID] {
+							seenMusicTrack[virtualID] = true
+							musicTracks = append(musicTracks, musicTrack)
+						}
 					}
-					if epgID != "" {
-						track.Tags = append(track.Tags, m3u.Tag{Name: "tvg-id", Value: epgID})
-					}
-					if stream.Name != "" {
-						track.Tags = append(track.Tags, m3u.Tag{Name: "tvg-name", Value: stream.Name})
-					}
-					if stream.Icon != "" {
-						track.Tags = append(track.Tags, m3u.Tag{Name: "tvg-logo", Value: stream.Icon})
-					}
-					track.Tags = append(track.Tags, m3u.Tag{Name: "group-title", Value: catDisplayName})
-
-					c.RegisterStreamTarget(virtualID, StreamRoutingTarget{
-						ProviderIndex: provIdx,
-						VirtualID:     virtualID,
-						OriginalID:    origID,
-						StreamType:    "live",
-						Name:          stream.Name,
-						Icon:          stream.Icon,
-						EPGChannelID:  epgID,
-						CategoryGroup: epgGroup,
-					})
-
-					track.URI = fmt.Sprintf("%s/%s%s/%s/%s%s", prov.XtreamBaseURL, livePrefix, prov.XtreamUser, prov.XtreamPassword, virtualID, ext)
-					playlist.Tracks = append(playlist.Tracks, track)
 				}
 			}
+
+			// Scan all live channels across all countries for STINGRAY / music-named channels
+			if includeVirtualMusic {
+				if allLive, errAll := client.GetCachedAllLiveStreams(); errAll == nil {
+					for _, stream := range allLive {
+						if !IsMusicChannelName(stream.Name) {
+							continue
+						}
+						catName := catNameByID[int64(stream.CategoryID)]
+						virtualID, musicTrack := registerAndBuildTrack(stream.ID, stream.Name, stream.EPGChannelID, stream.Icon, catName, VirtualMusicCategoryName)
+						if !seenMusicTrack[virtualID] {
+							seenMusicTrack[virtualID] = true
+							musicTracks = append(musicTracks, musicTrack)
+						}
+					}
+				}
+			}
+		}
+		if len(musicTracks) > 0 {
+			sort.SliceStable(musicTracks, func(i, j int) bool {
+				return strings.ToLower(strings.TrimSpace(musicTracks[i].Name)) < strings.ToLower(strings.TrimSpace(musicTracks[j].Name))
+			})
+			for i := range musicTracks {
+				musicTracks[i].Tags = append(musicTracks[i].Tags, m3u.Tag{Name: "tvg-chno", Value: strconv.Itoa(i + 1)})
+			}
+			playlist.Tracks = append(playlist.Tracks, musicTracks...)
 		}
 
 		// 2. VOD Categories & Streams
@@ -634,7 +684,7 @@ func (c *Config) xtreamPlayerAPI(ctx *gin.Context, q url.Values) {
 		if c.metadataInFlight != nil {
 			waited, done := c.metadataInFlight.Start(cacheKey)
 			if waited {
-				if entry, ok, _ := c.metadataCache.Get(cacheKey); ok {
+				if entry, ok, _ := c.metadataCache.Get(cacheKey); ok && len(entry.payload) > 0 {
 					log.Printf("[iptv-proxy] %v | %s |Action\t%s (in-flight cache hit)\n", time.Now().Format("2006/01/02 - 15:04:05"), ctx.ClientIP(), action)
 					ctx.Data(http.StatusOK, entry.contentType, entry.payload)
 					return
@@ -647,7 +697,10 @@ func (c *Config) xtreamPlayerAPI(ctx *gin.Context, q url.Values) {
 
 	resp, httpcode, err := c.executePlayerAPI(action, q)
 	if err != nil {
-		ctx.AbortWithError(httpcode, err)
+		if httpcode < 400 {
+			httpcode = http.StatusBadGateway
+		}
+		ctx.JSON(httpcode, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -785,6 +838,22 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 				aggregated = append(aggregated, cat)
 			}
 		}
+		if action == "get_live_categories" && c.ProxyConfig.Filters.IsAllowed("live", VirtualMusicCategoryName) {
+			hasExactMusic := false
+			for _, cat := range aggregated {
+				if strings.EqualFold(strings.TrimSpace(jsonScalarToString(cat["category_name"])), VirtualMusicCategoryName) {
+					hasExactMusic = true
+					break
+				}
+			}
+			if !hasExactMusic && c.hasAnyUpstreamMusicCategory(enabled) {
+				aggregated = append(aggregated, map[string]interface{}{
+					"category_id":   VirtualMusicCategoryID,
+					"category_name": VirtualMusicCategoryName,
+					"parent_id":     0,
+				})
+			}
+		}
 		resp = aggregated
 
 	case "get_live_streams", "get_vod_streams", "get_series":
@@ -800,6 +869,17 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 		catParam := ""
 		if len(q["category_id"]) > 0 {
 			catParam = q["category_id"][0]
+		}
+
+		if action == "get_live_streams" && catParam == VirtualMusicCategoryID {
+			if !c.ProxyConfig.Filters.IsAllowed("live", VirtualMusicCategoryName) {
+				resp = []map[string]interface{}{}
+				break
+			}
+			musicList, musicTargets := c.buildVirtualMusicLiveStreams(enabled)
+			c.RegisterStreamTargetsBatch(musicTargets)
+			resp = musicList
+			break
 		}
 
 		if catParam != "" {
@@ -936,6 +1016,15 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 						}
 						c.RegisterStreamTargetsBatch(singleBatch)
 						if streamType == "live" {
+							if c.ProxyConfig.Filters.IsAllowed("live", VirtualMusicCategoryName) {
+								musicList, musicTargets := c.buildVirtualMusicLiveStreams(enabled)
+								if len(musicTargets) > 0 {
+									c.RegisterStreamTargetsBatch(musicTargets)
+								}
+								if len(musicList) > 0 {
+									list = append(list, musicList...)
+								}
+							}
 							resp = list
 						}
 					}
@@ -1021,6 +1110,15 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 					}
 				}
 				c.RegisterStreamTargetsBatch(batchTargets)
+				if streamType == "live" && c.ProxyConfig.Filters.IsAllowed("live", VirtualMusicCategoryName) {
+					musicList, musicTargets := c.buildVirtualMusicLiveStreams(enabled)
+					if len(musicTargets) > 0 {
+						c.RegisterStreamTargetsBatch(musicTargets)
+					}
+					if len(musicList) > 0 {
+						aggregated = append(aggregated, musicList...)
+					}
+				}
 				resp = aggregated
 			}
 		}
@@ -2176,4 +2274,137 @@ func formatSeriesEpisodeLabel(seriesName, epTitle, seasonStr, epNumStr string) s
 		return code + " · " + epTitle
 	}
 	return epTitle
+}
+
+func (c *Config) hasAnyUpstreamMusicCategory(enabled []config.ProviderItem) bool {
+	for _, prov := range enabled {
+		client, errClient := getClientForProvider(prov)
+		if errClient != nil {
+			continue
+		}
+		cats, errCats := client.GetCachedLiveCategories()
+		if errCats != nil {
+			continue
+		}
+		for _, cat := range cats {
+			if IsMusicCategoryName(cat.Name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (c *Config) buildVirtualMusicLiveStreams(enabled []config.ProviderItem) ([]map[string]interface{}, map[string]StreamRoutingTarget) {
+	result := []map[string]interface{}{}
+	targets := make(map[string]StreamRoutingTarget)
+	seen := make(map[string]bool)
+
+	for provIdx, prov := range enabled {
+		client, errClient := getClientForProvider(prov)
+		if errClient != nil {
+			continue
+		}
+		cats, errCats := client.GetCachedLiveCategories()
+		if errCats != nil {
+			continue
+		}
+
+		catNameByID := make(map[int64]string, len(cats))
+		musicCatIDs := make(map[int64]bool)
+		var musicCats []int64
+		for _, cat := range cats {
+			cid := int64(cat.ID)
+			catNameByID[cid] = cat.Name
+			if IsMusicCategoryName(cat.Name) {
+				musicCatIDs[cid] = true
+				musicCats = append(musicCats, cid)
+			}
+		}
+
+		appendStream := func(streamID interface{}, streamName, streamEPGID, streamIcon, catName string, rawStream interface{}) {
+			rawID := fmt.Sprint(streamID)
+			var virtualID string
+			origNum, numErr := strconv.Atoi(rawID)
+			if numErr == nil && provIdx > 0 {
+				virtualID = strconv.Itoa(EncodeVirtualStreamID(provIdx, origNum))
+			} else if provIdx > 0 {
+				virtualID = fmt.Sprintf("p%d_%s", provIdx, rawID)
+			} else {
+				virtualID = rawID
+			}
+
+			if seen[virtualID] {
+				return
+			}
+			seen[virtualID] = true
+
+			epgGroup := epgGroupFromCategoryName(catName)
+			epgID := streamEPGID
+			if c.epgEnricher != nil {
+				epgID = c.epgEnricher.ResolveChannelEPGIDForIDs(rawID, virtualID, streamName, epgID, epgGroup)
+			}
+
+			b, errM := json.Marshal(rawStream)
+			if errM != nil {
+				return
+			}
+			var item map[string]interface{}
+			if errU := unmarshalJSONUseNumber(b, &item); errU != nil {
+				return
+			}
+
+			if numErr == nil && provIdx > 0 {
+				item["stream_id"] = EncodeVirtualStreamID(provIdx, origNum)
+			} else if provIdx > 0 {
+				item["stream_id"] = virtualID
+			}
+			item["category_id"] = VirtualMusicCategoryID
+			item["epg_channel_id"] = epgID
+
+			targets[virtualID] = StreamRoutingTarget{
+				ProviderIndex: provIdx,
+				VirtualID:     virtualID,
+				OriginalID:    rawID,
+				StreamType:    "live",
+				Name:          streamName,
+				Icon:          streamIcon,
+				EPGChannelID:  epgID,
+				CategoryGroup: epgGroup,
+			}
+			result = append(result, item)
+		}
+
+		// Fetch all live streams once so we catch MUSIC categories AND STINGRAY channels in any country/category
+		if allStreams, errAll := client.GetCachedAllLiveStreams(); errAll == nil {
+			for _, stream := range allStreams {
+				cid := int64(stream.CategoryID)
+				if !musicCatIDs[cid] && !IsMusicChannelName(stream.Name) {
+					continue
+				}
+				appendStream(stream.ID, stream.Name, stream.EPGChannelID, stream.Icon, catNameByID[cid], stream)
+			}
+		} else {
+			for _, cid := range musicCats {
+				streams, errStreams := client.GetLiveStreams(strconv.FormatInt(cid, 10))
+				if errStreams != nil {
+					continue
+				}
+				for _, stream := range streams {
+					appendStream(stream.ID, stream.Name, stream.EPGChannelID, stream.Icon, catNameByID[cid], stream)
+				}
+			}
+		}
+	}
+
+	sort.SliceStable(result, func(i, j int) bool {
+		ni := strings.ToLower(strings.TrimSpace(jsonScalarToString(result[i]["name"])))
+		nj := strings.ToLower(strings.TrimSpace(jsonScalarToString(result[j]["name"])))
+		return ni < nj
+	})
+	for i := range result {
+		result[i]["num"] = i + 1
+	}
+
+	return result, targets
 }

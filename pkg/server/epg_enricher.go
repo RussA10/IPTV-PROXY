@@ -183,7 +183,7 @@ func (e *EPGEnricher) runPeriodicRefresher() {
 	ticker := time.NewTicker(4 * time.Hour)
 	defer ticker.Stop()
 	for range ticker.C {
-		e.RefreshAll(true)
+		e.RefreshAll(false)
 	}
 }
 
@@ -788,6 +788,27 @@ func (e *EPGEnricher) refreshSources(force bool, onlyID string) {
 		return false
 	})
 
+	if !force && onlyID == "" && len(activeSources) > 0 {
+		allFresh := true
+		e.mu.RLock()
+		for _, s := range activeSources {
+			if len(e.sourceChannels[s.ID]) == 0 {
+				allFresh = false
+				break
+			}
+			info, err := os.Stat(e.cacheFilePath(s.ID))
+			if err != nil || time.Since(info.ModTime()) >= 4*time.Hour {
+				allFresh = false
+				break
+			}
+		}
+		e.mu.RUnlock()
+		if allFresh {
+			log.Printf("[iptv-proxy] EPG sources are all up-to-date (< 4h), skipping refresh")
+			return
+		}
+	}
+
 	for _, s := range activeSources {
 		e.setSourceProgress(s.ID, EPGSourceProgress{Stage: "queued"})
 	}
@@ -929,6 +950,9 @@ func (e *EPGEnricher) refreshSources(force bool, onlyID string) {
 				}
 			}
 			for key, id := range sourceIndex {
+				if len(sourcePrograms[id]) == 0 {
+					continue
+				}
 				if _, exists := newIndex[key]; !exists {
 					newIndex[key] = id
 				}
@@ -944,6 +968,9 @@ func (e *EPGEnricher) refreshSources(force bool, onlyID string) {
 				}
 			}
 			for key, id := range sourceIndex {
+				if len(sourcePrograms[id]) == 0 {
+					continue
+				}
 				if _, exists := categoryIndexes[categoryGroup][key]; !exists {
 					categoryIndexes[categoryGroup][key] = id
 				}
@@ -1011,6 +1038,83 @@ func (e *EPGEnricher) updateSourceStatus(id string, cCount, pCount int, lastErr 
 	e.saveConfigUnlocked()
 }
 
+var (
+	xmltvCountrySuffixRe   = regexp.MustCompile(`\.([A-Z]{2})[0-9]?$`)
+	bracketedTagRe         = regexp.MustCompile(`[\[\(][^\]\)]*[\]\)]`)
+	xmltvCallsignSuffixRe  = regexp.MustCompile(`^([KW][A-Z]{2,3}|C[A-Z]{3})-(DT|CD|LD|LP|TV)$`)
+	channelCallsignParenRe = regexp.MustCompile(`(?i)[\(\[]\s*([KW][A-Z]{2,3}(?:-?(?:DT|CD|LD)[0-9]?)?)\s*[\)\]]`)
+	epgIDCallsignSuffixRe  = regexp.MustCompile(`(?:^|[^A-Z]|ABC|CBS|NBC|FOX|CW|PBS|ION|UNIVISION[0-9]*|TELEMUNDO[0-9]*)([KW][A-Z]{3})$`)
+)
+
+func extractBroadcastCallsignKey(channelName, origEPGID string) string {
+	if m := channelCallsignParenRe.FindStringSubmatch(channelName); m != nil {
+		cs := strings.ToUpper(m[1])
+		if base := xmltvCallsignSuffixRe.FindStringSubmatch(cs); base != nil {
+			return strings.ToLower(base[1])
+		}
+		return NormalizeEPGChannelKey(cs)
+	}
+	if origEPGID != "" {
+		cleaned := stripXMLTVCountrySuffix(strings.ToUpper(strings.TrimSpace(origEPGID)))
+		if m := epgIDCallsignSuffixRe.FindStringSubmatch(cleaned); m != nil {
+			return strings.ToLower(m[1])
+		}
+	}
+	return ""
+}
+
+func stripXMLTVCountrySuffix(s string) string {
+	if strings.ContainsRune(s, ' ') {
+		return s
+	}
+	m := xmltvCountrySuffixRe.FindStringSubmatchIndex(s)
+	if m == nil {
+		return s
+	}
+	code := s[m[2]:m[3]]
+	switch code {
+	case "TV", "FM", "AM", "HD", "SD", "ID":
+		return s
+	}
+	return s[:m[0]]
+}
+
+func stripLeadingChannelPrefix(norm string) string {
+	for pass := 0; pass < 2; pass++ {
+		stripped := false
+		for _, sep := range []string{"|", ":", " - "} {
+			maxPrefixLen := 6
+			if sep == " - " {
+				maxPrefixLen = 8
+			}
+			if idx := strings.Index(norm, sep); idx >= 0 && idx < 20 {
+				prefix := strings.TrimSpace(norm[:idx])
+				if len(prefix) > 0 && len(prefix) <= maxPrefixLen {
+					norm = strings.TrimSpace(norm[idx+len(sep):])
+					stripped = true
+					break
+				}
+			}
+		}
+		if !stripped {
+			break
+		}
+	}
+	return norm
+}
+
+func fallbackNormChannelName(channelName, primaryNorm string) string {
+	stripped := strings.TrimSpace(bracketedTagRe.ReplaceAllString(channelName, " "))
+	if stripped == "" || stripped == channelName {
+		return ""
+	}
+	alt := NormalizeEPGChannelKey(stripped)
+	if alt == "" || alt == primaryNorm {
+		return ""
+	}
+	return alt
+}
+
 // NormalizeEPGChannelKey cleans channel names with word/token awareness so French & Quebec stations
 // like Radio-Canada, Télé-Québec, Casa, Canal+, and RDS are never corrupted.
 func NormalizeEPGChannelKey(s string) string {
@@ -1039,7 +1143,7 @@ func NormalizeEPGChannelKey(s string) string {
 			sb.WriteRune(r)
 		}
 	}
-	norm := sb.String()
+	norm := stripXMLTVCountrySuffix(sb.String())
 
 	// 2. Strip bracketed country tags like [CA], (CA), [QC], (QC), |CA|, |QC|, [FR], (US)
 	bracketPrefixes := []string{"[CA]", "(CA)", "[QC]", "(QC)", "|CA|", "|QC|", "[FR]", "(FR)", "[US]", "(US)", "[UK]", "(UK)"}
@@ -1047,16 +1151,8 @@ func NormalizeEPGChannelKey(s string) string {
 		norm = strings.ReplaceAll(norm, bp, " ")
 	}
 
-	// 3. Strip leading prefix before delimiter '|', ':', '-'
-	for _, sep := range []string{"|", ":"} {
-		if idx := strings.Index(norm, sep); idx >= 0 && idx < 20 {
-			prefix := strings.TrimSpace(norm[:idx])
-			// If prefix is short country/group code (CA, QC, FR, US, VIP, etc.), strip it
-			if len(prefix) <= 6 {
-				norm = strings.TrimSpace(norm[idx+1:])
-			}
-		}
-	}
+	// 3. Strip leading prefix before delimiter '|', ':', ' - '
+	norm = stripLeadingChannelPrefix(norm)
 
 	// 4. Tokenize by separators (spaces, dots, underscores, dashes, slashes, brackets)
 	words := strings.FieldsFunc(norm, func(r rune) bool {
@@ -1065,10 +1161,15 @@ func NormalizeEPGChannelKey(s string) string {
 
 	// Noise words to drop ONLY when appearing as whole tokens
 	noiseTokens := map[string]bool{
-		"FHD": true, "UHD": true, "4K": true, "HEVC": true, "H265": true, "1080P": true, "720P": true,
-		"60FPS": true, "50FPS": true, "RAW": true, "HD": true, "SD": true, "BACKUP": true, "VIP": true,
+		"FHD": true, "UHD": true, "4K": true, "8K": true, "2K": true, "HEVC": true, "H265": true, "H264": true,
+		"X264": true, "X265": true, "AVC": true, "HDR": true, "HDR10": true, "HLG": true,
+		"1080P": true, "720P": true, "60FPS": true, "50FPS": true, "30FPS": true, "25FPS": true,
+		"RAW": true, "HD": true, "SD": true, "HQ": true, "LQ": true, "LOW": true,
+		"BACKUP": true, "VIP": true, "MULTI": true, "SUB": true, "DUB": true, "FEED": true,
 		"LOCAL": true, "EAST": true, "WEST": true, "EST": true, "OUEST": true, "PLUS": false,
-		"CA": true, "QC": true, "FR": true, "US": true, "CAN": true, "CANAL": false,
+		"CA": true, "QC": true, "FR": true, "US": true, "UK": true, "GB": true,
+		"CAN": true, "USA": true, "QUE": true, "EN": true, "ENG": true, "FRE": true, "SPA": true, "ESP": true, "LAT": true,
+		"CANAL": false,
 	}
 
 	var filtered []string
@@ -1436,6 +1537,12 @@ func parseXMLTVStreamWithProgress(
 					if normName != "" {
 						indexMap[normName] = curChanID
 					}
+					if m := xmltvCallsignSuffixRe.FindStringSubmatch(strings.ToUpper(strings.TrimSpace(dName))); m != nil {
+						bare := strings.ToLower(m[1])
+						if _, exists := indexMap[bare]; !exists || m[2] == "DT" || m[2] == "TV" {
+							indexMap[bare] = curChanID
+						}
+					}
 				}
 				cCount++
 				if onProgress != nil && cCount%100 == 0 {
@@ -1513,12 +1620,12 @@ func (e *EPGEnricher) ResolveChannelEPGIDForIDs(streamID, virtualID, channelName
 	return e.resolveChannelEPGIDForIDsLocked(streamID, virtualID, channelName, origEPGID, categoryGroup)
 }
 
-func matchChannelIndex(index map[string]string, origEPGID, normName string) string {
+func matchChannelIndex(index map[string]string, origEPGID, normName, altNormName, callsignKey string) string {
 	if len(index) == 0 {
 		return ""
 	}
 	if origEPGID != "" {
-		if canonID, ok := index[strings.ToLower(origEPGID)]; ok {
+		if canonID, ok := index[strings.ToLower(strings.TrimSpace(origEPGID))]; ok {
 			return canonID
 		}
 		if canonID, ok := index[NormalizeEPGChannelKey(origEPGID)]; ok {
@@ -1527,6 +1634,16 @@ func matchChannelIndex(index map[string]string, origEPGID, normName string) stri
 	}
 	if normName != "" {
 		if canonID, ok := index[normName]; ok {
+			return canonID
+		}
+	}
+	if altNormName != "" {
+		if canonID, ok := index[altNormName]; ok {
+			return canonID
+		}
+	}
+	if callsignKey != "" {
+		if canonID, ok := index[callsignKey]; ok {
 			return canonID
 		}
 	}
@@ -1541,14 +1658,16 @@ func (e *EPGEnricher) resolveChannelEPGIDForIDsLocked(streamID, virtualID, chann
 
 	upperGroup := strings.ToUpper(categoryGroup)
 	normKey := NormalizeEPGChannelKey(channelName)
+	altNormKey := fallbackNormChannelName(channelName, normKey)
+	callsignKey := extractBroadcastCallsignKey(channelName, origEPGID)
 	if upperGroup == "AM" || upperGroup == "EU" {
-		if canonID := matchChannelIndex(e.categoryIndexes[upperGroup], origEPGID, normKey); canonID != "" {
+		if canonID := matchChannelIndex(e.categoryIndexes[upperGroup], origEPGID, normKey, altNormKey, callsignKey); canonID != "" {
 			return canonID
 		}
 	}
 
 	// 2. Search general index (non-preset/custom XMLTV sources)
-	if canonID := matchChannelIndex(e.channelIndex, origEPGID, normKey); canonID != "" {
+	if canonID := matchChannelIndex(e.channelIndex, origEPGID, normKey, altNormKey, callsignKey); canonID != "" {
 		return canonID
 	}
 
@@ -1558,7 +1677,7 @@ func (e *EPGEnricher) resolveChannelEPGIDForIDsLocked(streamID, virtualID, chann
 		if group == upperGroup {
 			continue
 		}
-		if canonID := matchChannelIndex(e.categoryIndexes[group], origEPGID, normKey); canonID != "" {
+		if canonID := matchChannelIndex(e.categoryIndexes[group], origEPGID, normKey, altNormKey, callsignKey); canonID != "" {
 			return canonID
 		}
 	}
@@ -1572,10 +1691,14 @@ func (e *EPGEnricher) LookupProgrammes(channelName, epgID string) []EPGProgram {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 
+	normName := NormalizeEPGChannelKey(channelName)
 	candidates := []string{
 		epgID,
+		strings.ToLower(strings.TrimSpace(epgID)),
 		NormalizeEPGChannelKey(epgID),
-		NormalizeEPGChannelKey(channelName),
+		normName,
+		fallbackNormChannelName(channelName, normName),
+		extractBroadcastCallsignKey(channelName, epgID),
 	}
 
 	for _, k := range candidates {
@@ -1620,7 +1743,15 @@ func (e *EPGEnricher) LookupProgrammesFromSource(channelName, epgID, sourceID st
 		e.mu.RLock()
 		programMap := e.sourcePrograms[sourceID]
 		channelIndex := e.sourceIndexes[sourceID]
-		keys := []string{epgID, NormalizeEPGChannelKey(epgID), NormalizeEPGChannelKey(channelName)}
+		normName := NormalizeEPGChannelKey(channelName)
+		keys := []string{
+			epgID,
+			strings.ToLower(strings.TrimSpace(epgID)),
+			NormalizeEPGChannelKey(epgID),
+			normName,
+			fallbackNormChannelName(channelName, normName),
+			extractBroadcastCallsignKey(channelName, epgID),
+		}
 		for _, key := range keys {
 			if key == "" {
 				continue
@@ -1738,6 +1869,20 @@ func findProgramsInStore(programsMap map[string][]EPGProgram, channelIndex map[s
 	}
 	if normName := NormalizeEPGChannelKey(channelName); normName != "" {
 		if canonID := channelIndex[normName]; canonID != "" {
+			if p := programsMap[canonID]; len(p) > 0 {
+				return p
+			}
+		}
+		if altNorm := fallbackNormChannelName(channelName, normName); altNorm != "" {
+			if canonID := channelIndex[altNorm]; canonID != "" {
+				if p := programsMap[canonID]; len(p) > 0 {
+					return p
+				}
+			}
+		}
+	}
+	if csKey := extractBroadcastCallsignKey(channelName, resolvedEPG); csKey != "" {
+		if canonID := channelIndex[csKey]; canonID != "" {
 			if p := programsMap[canonID]; len(p) > 0 {
 				return p
 			}
@@ -1860,16 +2005,13 @@ func ParseLiveEventFromChannelName(channelName string, now time.Time) []EPGProgr
 		return nil
 	}
 
-	// Only inspect the primary segment before "/" (which often repeats the UK start time)
-	primary := name
-	if slashIdx := strings.IndexByte(primary, '/'); slashIdx > 0 {
-		primary = primary[:slashIdx]
-	}
-
-	timeLoc := liveEventTimeRe.FindStringSubmatchIndex(primary)
+	// Find the first timezone-qualified time in the full name so slashes inside event titles
+	// (e.g. "CLEM @ WAKE / PITT @ GT DEC 13 – 2:00 PM ET / 7:00 PM UK") are preserved.
+	timeLoc := liveEventTimeRe.FindStringSubmatchIndex(name)
 	if timeLoc == nil {
 		return nil
 	}
+	primary := name[:timeLoc[1]]
 	timeMatches := liveEventTimeRe.FindStringSubmatch(primary)
 	hour, errH := strconv.Atoi(timeMatches[1])
 	minute, errM := strconv.Atoi(timeMatches[2])
@@ -1940,12 +2082,9 @@ func ParseLiveEventFromChannelName(channelName string, now time.Time) []EPGProgr
 	var out []EPGProgram
 	if startTime.After(nowUTC) {
 		preStart := nowUTC.Truncate(time.Hour)
-		if minPre := startTime.Add(-12 * time.Hour).UTC(); preStart.Before(minPre) {
-			preStart = minPre
-		}
 		if preStart.Before(startTime.UTC()) {
 			out = append(out, EPGProgram{
-				Title:       fmt.Sprintf("Upcoming: %s (%s)", title, startTime.In(loc).Format("3:04 PM MST")),
+				Title:       fmt.Sprintf("Upcoming: %s (%s)", title, startTime.In(loc).Format("Jan 2 · 3:04 PM MST")),
 				Description: desc,
 				Start:       preStart,
 				End:         startTime.UTC(),
