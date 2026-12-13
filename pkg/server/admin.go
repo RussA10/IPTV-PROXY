@@ -125,6 +125,7 @@ func (c *Config) adminRoutes(r *gin.RouterGroup) {
 	admin.GET("/api/epg-programme", c.adminGetEPGProgramme)
 	admin.GET("/api/epg-mappings", c.adminGetEPGMappings)
 	admin.POST("/api/epg-mappings", c.adminSaveEPGMappings)
+	admin.POST("/api/epg-offset", c.adminSetEPGOffset)
 	admin.GET("/api/epg-missing-export", c.adminExportMissingEPG)
 	admin.GET("/api/user-agent-settings", c.adminGetUserAgentSettings)
 	admin.POST("/api/user-agent-settings", c.adminSaveUserAgentSettings)
@@ -1494,6 +1495,7 @@ func (c *Config) adminGetEPGProgramme(ctx *gin.Context) {
 	}
 	epgID := strings.TrimSpace(ctx.Query("epg_id"))
 	channelName := strings.TrimSpace(ctx.Query("channel_name"))
+	streamID := strings.TrimSpace(ctx.Query("stream_id"))
 	if epgID == "" && channelName == "" {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": "epg_id or channel_name is required"})
 		return
@@ -1512,6 +1514,10 @@ func (c *Config) adminGetEPGProgramme(ctx *gin.Context) {
 	if len(programmes) == 0 && sourceID != "" {
 		programmes = c.epgEnricher.LookupProgrammes(channelName, epgID)
 	}
+	offsetMin := c.epgEnricher.GetChannelOffsetForIDs(streamID, streamID, channelName)
+	if offsetMin != 0 {
+		programmes = ApplyOffsetToPrograms(programmes, offsetMin)
+	}
 	now := time.Now()
 	windowed := make([]EPGProgram, 0, len(programmes))
 	var current, next *EPGProgram
@@ -1528,18 +1534,19 @@ func (c *Config) adminGetEPGProgramme(ctx *gin.Context) {
 			next = &programme
 		}
 	}
-	ctx.JSON(http.StatusOK, gin.H{"current": current, "next": next, "programmes": windowed, "from": windowStart, "to": windowEnd, "hours": windowHours})
+	ctx.JSON(http.StatusOK, gin.H{"current": current, "next": next, "programmes": windowed, "from": windowStart, "to": windowEnd, "hours": windowHours, "offset_minutes": offsetMin})
 }
 
 func (c *Config) adminGetEPGMappings(ctx *gin.Context) {
 	if c.epgEnricher == nil {
-		ctx.JSON(http.StatusOK, gin.H{"mappings": map[string]string{}, "sources": map[string]string{}, "updated": map[string]time.Time{}})
+		ctx.JSON(http.StatusOK, gin.H{"mappings": map[string]string{}, "sources": map[string]string{}, "updated": map[string]time.Time{}, "offsets": map[string]int{}})
 		return
 	}
 	ctx.JSON(http.StatusOK, gin.H{
 		"mappings": c.epgEnricher.GetCustomMappings(),
 		"sources":  c.epgEnricher.GetCustomMappingSources(),
 		"updated":  c.epgEnricher.GetCustomMappingUpdated(),
+		"offsets":  c.epgEnricher.GetCustomOffsets(),
 	})
 }
 
@@ -1566,6 +1573,30 @@ func (c *Config) adminSaveEPGMappings(ctx *gin.Context) {
 		"mappings": c.epgEnricher.GetCustomMappings(),
 		"sources":  c.epgEnricher.GetCustomMappingSources(),
 		"updated":  c.epgEnricher.GetCustomMappingUpdated(),
+		"offsets":  c.epgEnricher.GetCustomOffsets(),
+	})
+}
+
+func (c *Config) adminSetEPGOffset(ctx *gin.Context) {
+	if c.epgEnricher == nil {
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "EPG enricher not initialized"})
+		return
+	}
+	var payload struct {
+		ChannelID     string `json:"channel_id"`
+		OffsetMinutes int    `json:"offset_minutes"`
+	}
+	if err := ctx.ShouldBindJSON(&payload); err != nil || strings.TrimSpace(payload.ChannelID) == "" {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "channel_id is required"})
+		return
+	}
+	c.epgEnricher.SetChannelOffset(payload.ChannelID, payload.OffsetMinutes)
+	c.InvalidateEPGCaches()
+	ctx.JSON(http.StatusOK, gin.H{
+		"status":         "success",
+		"channel_id":     strings.TrimSpace(payload.ChannelID),
+		"offset_minutes": payload.OffsetMinutes,
+		"offsets":        c.epgEnricher.GetCustomOffsets(),
 	})
 }
 

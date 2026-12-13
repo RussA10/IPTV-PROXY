@@ -1238,13 +1238,13 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 				var epgData map[string]interface{}
 				if errJson := json.Unmarshal(respBytes, &epgData); errJson == nil {
 					rawListings, _ := epgData["epg_listings"].([]interface{})
-					enriched := c.epgEnricher.EnrichXtreamEPGListings(chanName, epgID, rawListings, sourceID)
+					enriched := c.epgEnricher.EnrichXtreamEPGListingsForIDs(origMetaID, streamID, chanName, epgID, rawListings, sourceID)
 					epgData["epg_listings"] = enriched
 					resp = epgData
 				} else {
 					var rawArr []interface{}
 					if errArr := json.Unmarshal(respBytes, &rawArr); errArr == nil {
-						enriched := c.epgEnricher.EnrichXtreamEPGListings(chanName, epgID, rawArr, sourceID)
+						enriched := c.epgEnricher.EnrichXtreamEPGListingsForIDs(origMetaID, streamID, chanName, epgID, rawArr, sourceID)
 						resp = enriched
 					}
 				}

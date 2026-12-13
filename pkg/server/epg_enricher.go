@@ -188,10 +188,12 @@ type EPGEnricher struct {
 	mappingsPath         string
 	mappingSourcesPath   string
 	mappingUpdatedPath   string
+	mappingOffsetsPath   string
 	sources              []EPGSourceItem
 	customMappings       map[string]string // streamID / channelName -> target epgChannelID
 	customMappingSources map[string]string // streamID / channelName -> selected XMLTV source ID
 	customMappingUpdated map[string]time.Time
+	customOffsets        map[string]int // streamID / channelName -> time offset in minutes
 
 	// Indexed EPG data
 	channels         map[string]EPGChannel   // raw xmltv channelID -> EPGChannel
@@ -217,10 +219,12 @@ func NewEPGEnricher(configPath, mappingsPath string) *EPGEnricher {
 		mappingsPath:         mappingsPath,
 		mappingSourcesPath:   filepath.Join(filepath.Dir(mappingsPath), "epg_mapping_sources.json"),
 		mappingUpdatedPath:   filepath.Join(filepath.Dir(mappingsPath), "epg_mapping_updated.json"),
+		mappingOffsetsPath:   filepath.Join(filepath.Dir(mappingsPath), "epg_offsets.json"),
 		sources:              make([]EPGSourceItem, 0),
 		customMappings:       make(map[string]string),
 		customMappingSources: make(map[string]string),
 		customMappingUpdated: make(map[string]time.Time),
+		customOffsets:        make(map[string]int),
 		channels:             make(map[string]EPGChannel),
 		channelIndex:         make(map[string]string),
 		programsMap:          make(map[string][]EPGProgram),
@@ -235,6 +239,7 @@ func NewEPGEnricher(configPath, mappingsPath string) *EPGEnricher {
 	e.loadCustomMappings()
 	e.loadCustomMappingSources()
 	e.loadCustomMappingUpdated()
+	e.loadCustomOffsets()
 
 	// Initial background refresh on startup
 	go func() {
@@ -490,6 +495,104 @@ func (e *EPGEnricher) SaveCustomMappingSources(sources map[string]string) {
 		}
 	}
 	e.mu.Unlock()
+}
+
+func (e *EPGEnricher) loadCustomOffsets() {
+	if e.mappingOffsetsPath == "" {
+		return
+	}
+	data, err := ioutil.ReadFile(e.mappingOffsetsPath)
+	if err != nil {
+		return
+	}
+	var offsets map[string]int
+	if json.Unmarshal(data, &offsets) == nil && offsets != nil {
+		e.customOffsets = offsets
+	}
+}
+
+func (e *EPGEnricher) saveCustomOffsetsUnlocked() {
+	if e.mappingOffsetsPath == "" {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(e.mappingOffsetsPath), 0755)
+	if data, err := json.MarshalIndent(e.customOffsets, "", "  "); err == nil {
+		_ = ioutil.WriteFile(e.mappingOffsetsPath, data, 0644)
+	}
+}
+
+// GetCustomOffsets returns a copy of all persisted per-channel EPG time offsets (in minutes).
+func (e *EPGEnricher) GetCustomOffsets() map[string]int {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	res := make(map[string]int, len(e.customOffsets))
+	for k, v := range e.customOffsets {
+		if v != 0 {
+			res[k] = v
+		}
+	}
+	return res
+}
+
+func (e *EPGEnricher) lookupCustomOffsetLocked(streamID, virtualID, channelName string) int {
+	if len(e.customOffsets) == 0 {
+		return 0
+	}
+	for _, key := range []string{virtualID, streamID, channelName, NormalizeEPGChannelKey(channelName)} {
+		if key == "" {
+			continue
+		}
+		if offset, ok := e.customOffsets[key]; ok && offset != 0 {
+			return offset
+		}
+	}
+	return 0
+}
+
+// GetChannelOffsetForIDs returns the configured time offset in minutes for a channel.
+func (e *EPGEnricher) GetChannelOffsetForIDs(streamID, virtualID, channelName string) int {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.lookupCustomOffsetLocked(streamID, virtualID, channelName)
+}
+
+// SetChannelOffset persists the time offset (in minutes) for a channel and notifies listeners.
+func (e *EPGEnricher) SetChannelOffset(channelID string, offsetMinutes int) {
+	channelID = strings.TrimSpace(channelID)
+	if channelID == "" {
+		return
+	}
+	e.mu.Lock()
+	if e.customOffsets == nil {
+		e.customOffsets = make(map[string]int)
+	}
+	if offsetMinutes == 0 {
+		delete(e.customOffsets, channelID)
+	} else {
+		e.customOffsets[channelID] = offsetMinutes
+	}
+	e.saveCustomOffsetsUnlocked()
+	updateFn := e.onUpdate
+	e.mu.Unlock()
+
+	if updateFn != nil {
+		updateFn()
+	}
+}
+
+// ApplyOffsetToPrograms returns a shifted copy of progs when offsetMinutes is non-zero.
+func ApplyOffsetToPrograms(progs []EPGProgram, offsetMinutes int) []EPGProgram {
+	if offsetMinutes == 0 || len(progs) == 0 {
+		return progs
+	}
+	delta := time.Duration(offsetMinutes) * time.Minute
+	shifted := make([]EPGProgram, len(progs))
+	for i, p := range progs {
+		p.Start = p.Start.Add(delta)
+		p.End = p.End.Add(delta)
+		shifted[i] = p
+	}
+	return shifted
 }
 
 func (e *EPGEnricher) GetSources() []EPGSourceItem {
@@ -1908,9 +2011,17 @@ func (e *EPGEnricher) LookupProgrammesFromSource(channelName, epgID, sourceID st
 
 // EnrichXtreamEPGListings enriches Xtream Codes player_api JSON epg_listings.
 func (e *EPGEnricher) EnrichXtreamEPGListings(channelName, epgID string, rawListings []interface{}, sourceID string) []interface{} {
+	return e.EnrichXtreamEPGListingsForIDs("", "", channelName, epgID, rawListings, sourceID)
+}
+
+// EnrichXtreamEPGListingsForIDs enriches Xtream Codes player_api JSON epg_listings with per-channel offset support.
+func (e *EPGEnricher) EnrichXtreamEPGListingsForIDs(streamID, virtualID, channelName, epgID string, rawListings []interface{}, sourceID string) []interface{} {
 	progs := e.LookupProgrammesFromSource(channelName, epgID, sourceID)
 	if len(progs) == 0 {
 		return rawListings
+	}
+	if offsetMin := e.GetChannelOffsetForIDs(streamID, virtualID, channelName); offsetMin != 0 {
+		progs = ApplyOffsetToPrograms(progs, offsetMin)
 	}
 
 	now := time.Now()
@@ -2270,6 +2381,9 @@ func (e *EPGEnricher) EnrichXMLTV(rawXML []byte, liveChannels []StreamRoutingTar
 		}
 
 		progs := e.lookupProgramsForTargetLocked(target, resolvedEPG)
+		if offsetMin := e.lookupCustomOffsetLocked(streamID, target.VirtualID, target.Name); offsetMin != 0 {
+			progs = ApplyOffsetToPrograms(progs, offsetMin)
+		}
 
 		for _, cid := range aliasIDs {
 			if cid == "" || emittedChannels[cid] {

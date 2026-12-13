@@ -1281,7 +1281,17 @@
         .epg-tv-music-delete-btn { padding: 3px 6px; font-size: 10px; font-weight: 700; letter-spacing: .03em; border-radius: 4px; border: 1px solid var(--danger-border, rgba(239,68,68,.5)); background: var(--danger-soft, rgba(239,68,68,.15)); color: var(--danger, #f87171); cursor: pointer; text-align: center; }
         .epg-tv-music-delete-btn:hover:not(:disabled) { background: rgba(239,68,68,.3); color: #fff; }
         .epg-tv-music-delete-btn:disabled { opacity: .5; cursor: wait; }
-        .epg-tv-channel-row:hover, .epg-tv-channel-row.selected { background: var(--bg-elevated); }
+        .epg-tv-channel-row:hover { background: var(--bg-elevated); }
+        .epg-tv-channel-row.selected {
+            background: color-mix(in srgb, var(--color-primary) 14%, var(--bg-elevated));
+            box-shadow: inset 4px 0 var(--color-primary), inset 0 1px 0 color-mix(in srgb, var(--color-primary) 38%, transparent), inset 0 -1px 0 color-mix(in srgb, var(--color-primary) 38%, transparent);
+        }
+        .epg-tv-channel-name-wrap { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+        .epg-tv-offset-controls { display: flex; flex-direction: column; gap: 2px; flex-shrink: 0; }
+        .epg-tv-offset-btn { width: 22px; height: 20px; padding: 0; border-radius: 4px; border: 1px solid var(--border-divider); background: var(--bg-inset); color: var(--text-primary); font-size: 13px; font-weight: 700; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+        .epg-tv-offset-btn:hover:not(:disabled) { background: var(--color-primary); color: var(--bg-inset); border-color: var(--color-primary); }
+        .epg-tv-offset-btn:disabled { opacity: .5; cursor: wait; }
+        .epg-tv-offset-badge { display: inline-block; margin-left: 5px; padding: 1px 5px; border-radius: 4px; font-size: 10px; font-weight: 700; background: color-mix(in srgb, var(--color-primary) 18%, transparent); color: var(--color-primary); vertical-align: middle; }
         /* "Show channels with no guide data" filter: rows whose guide just loaded stay 30s, then collapse smoothly. */
         .epg-tv-channel-row { max-height: 120px; transition: opacity .7s ease, max-height .7s ease, min-height .7s ease, padding .7s ease, border-width .7s ease, background-color .3s ease; }
         .epg-tv-channel-row.epg-tv-row-found { box-shadow: inset 3px 0 var(--success); }
@@ -4519,6 +4529,7 @@
         epgCustomMappings: {},
         epgCustomMappingSources: {},
         epgCustomMappingUpdated: {},
+        epgCustomOffsets: {},
         epgSourceOptions: [],
         epgCompareSelectedStream: null,
         epgCompareSelectedChannel: null,
@@ -8658,18 +8669,22 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
             const timeline = renderEPGGuideTimeline(schedule);
             const updatedAt = state.epgCustomMappingUpdated?.[id];
             const updatedLabel = updatedAt ? new Date(updatedAt).toLocaleDateString() : '';
+            const offsetMin = Number(state.epgCustomOffsets?.[id] || state.epgCustomOffsets?.[stream.name] || 0);
+            const offsetBadge = offsetMin !== 0 ? `<span class="epg-tv-offset-badge" title="Décalage horaire XMLTV">${offsetMin > 0 ? '+' : ''}${offsetMin}m</span>` : '';
+            const offsetControls = selected ? `<div class="epg-tv-offset-controls"><button type="button" class="epg-tv-offset-btn" data-offset-stream="${escapeHtml(id)}" data-offset-delta="30" title="Avancer la grille de 30 minutes (+30m)">+</button><button type="button" class="epg-tv-offset-btn" data-offset-stream="${escapeHtml(id)}" data-offset-delta="-30" title="Reculer la grille de 30 minutes (-30m)">−</button></div>` : '';
             const displayNum = isMusicView ? String(index + 1) : (stream.num || String(index + 1));
             const displayName = isMusicView ? (cleanMusicDisplayTitle(stream.name) || `Channel ${id}`) : (stream.name || `Channel ${id}`);
             const rowClasses = `epg-tv-channel-row ${isMusicView ? 'epg-tv-music-row' : ''} ${selected ? 'selected' : ''} ${epgGuideOnlyMissing && (epgGuideRevealUntil[id] || 0) > Date.now() ? 'epg-tv-row-found' : ''}`;
-            const innerHtml = `${isMusicView ? `<button type="button" class="epg-tv-music-delete-btn" data-delete-music-channel="${escapeHtml(id)}" title="Retirer définitivement ce canal de MUSIC">DELETE</button>` : ''}<span class="epg-tv-channel-number">${escapeHtml(displayNum)}</span>${logo ? `<img class="epg-tv-channel-logo" src="${escapeHtml(logo)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : '<span class="epg-tv-channel-logo" aria-hidden="true"></span>'}<strong class="epg-tv-channel-name" title="${escapeHtml(stream.name || '')}">${escapeHtml(displayName)}${updatedLabel ? `<small style="display:block;font-size:10px;font-weight:400;color:var(--text-secondary);">ADMIN UPDATED · ${escapeHtml(updatedLabel)}</small>` : ''}</strong><div class="epg-tv-timeline">${timeline}</div>`;
-            if (isMusicView) {
-                return `<div role="button" tabindex="0" class="${rowClasses}" data-guide-stream="${escapeHtml(id)}">${innerHtml}</div>`;
-            }
-            return `<button type="button" class="${rowClasses}" data-guide-stream="${escapeHtml(id)}">${innerHtml}</button>`;
+            const innerHtml = `${isMusicView ? `<button type="button" class="epg-tv-music-delete-btn" data-delete-music-channel="${escapeHtml(id)}" title="Retirer définitivement ce canal de MUSIC">DELETE</button>` : ''}<span class="epg-tv-channel-number">${escapeHtml(displayNum)}</span>${logo ? `<img class="epg-tv-channel-logo" src="${escapeHtml(logo)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : '<span class="epg-tv-channel-logo" aria-hidden="true"></span>'}<div class="epg-tv-channel-name-wrap"><strong class="epg-tv-channel-name" title="${escapeHtml(stream.name || '')}">${escapeHtml(displayName)}${offsetBadge}${updatedLabel ? `<small style="display:block;font-size:10px;font-weight:400;color:var(--text-secondary);">ADMIN UPDATED · ${escapeHtml(updatedLabel)}</small>` : ''}</strong>${offsetControls}</div><div class="epg-tv-timeline">${timeline}</div>`;
+            return `<div role="button" tabindex="0" class="${rowClasses}" data-guide-stream="${escapeHtml(id)}">${innerHtml}</div>`;
         }).join('');
         rows.querySelectorAll('[data-delete-music-channel]').forEach(delBtn => delBtn.addEventListener('click', (event) => {
             event.stopPropagation();
             deleteMusicChannel(delBtn.dataset.deleteMusicChannel, delBtn);
+        }));
+        rows.querySelectorAll('[data-offset-stream]').forEach(offsetBtn => offsetBtn.addEventListener('click', (event) => {
+            event.stopPropagation();
+            adjustEPGGuideOffset(offsetBtn.dataset.offsetStream, Number(offsetBtn.dataset.offsetDelta || 0), offsetBtn);
         }));
         rows.querySelectorAll('[data-guide-stream]').forEach(button => {
             button.addEventListener('click', () => {
@@ -8687,6 +8702,42 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
             }
         });
         loadEPGGuideSchedules(visibleChannels);
+    }
+
+    async function adjustEPGGuideOffset(streamId, deltaMinutes, button) {
+        if (!streamId || !deltaMinutes) return;
+        const currentOffset = Number(state.epgCustomOffsets?.[streamId] || 0);
+        const nextOffset = currentOffset + deltaMinutes;
+        const row = button?.closest('[data-guide-stream]');
+        const btns = row ? row.querySelectorAll('[data-offset-stream]') : [];
+        btns.forEach(b => { b.disabled = true; });
+        try {
+            const res = await fetch('/admin/api/epg-offset', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ channel_id: String(streamId), offset_minutes: nextOffset })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+            state.epgCustomOffsets = data.offsets || { ...state.epgCustomOffsets, [streamId]: nextOffset };
+            if (nextOffset === 0) delete state.epgCustomOffsets[streamId];
+            delete state.epgGuideSchedules[streamId];
+            renderEPGProviderTVGuide();
+            const selected = state.epgCompareSelectedStream;
+            if (selected && getEPGCompareStreamID(selected) === String(streamId)) {
+                fetchEPGGuideSchedule(selected).then(schedule => {
+                    if (state.epgCompareSelectedStream && getEPGCompareStreamID(state.epgCompareSelectedStream) === String(streamId)) {
+                        renderEPGGuideProgramInfo(selected, schedule);
+                        renderEPGProviderTVGuideRowsOnly();
+                    }
+                }).catch(() => {});
+            }
+            const label = nextOffset === 0 ? '0 min (réinitialisé)' : `${nextOffset > 0 ? '+' : ''}${nextOffset} min`;
+            showToast(`Grille ajustée : ${label} (XMLTV mis à jour)`, 'success');
+        } catch (err) {
+            btns.forEach(b => { b.disabled = false; });
+            showToast('Échec du décalage horaire : ' + err.message, 'error');
+        }
     }
 
     async function deleteMusicChannel(streamId, button) {
@@ -8891,7 +8942,7 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         const cacheKey = `${id}@${windowStart}`;
         if (state.epgGuideSchedulePromises[cacheKey]) return state.epgGuideSchedulePromises[cacheKey];
         const source = getEPGGuideSourceOption(stream);
-        const params = new URLSearchParams({ channel_name: String(stream.name || ''), from: String(Math.floor(windowStart / 1000)), hours: '3' });
+        const params = new URLSearchParams({ channel_name: String(stream.name || ''), stream_id: String(id || ''), from: String(Math.floor(windowStart / 1000)), hours: '3' });
         if (source.epgID) params.set('epg_id', source.epgID);
         if (source.sourceID) params.set('source_id', source.sourceID);
         const request = (async () => {
@@ -8992,7 +9043,7 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         const logo = stream.stream_icon || stream.streamIcon || stream.icon || '';
         const channelInfo = `${getEPGGuideCountry(getEPGGuideCategoryName(stream), String(stream.name || ''))} · ${getEPGGuideSectionLabel(getEPGGuideCategoryName(stream)) || 'Provider channel'}${stream.num ? ` · #${stream.num}` : ''}`;
         const sourceFile = selected?.source_file ? ` · XMLTV: ${selected.source_file}` : '';
-        el('epgGuideProgramInfo').innerHTML = `<div style="display:flex;align-items:center;gap:10px;">${logo ? `<img class="epg-tv-channel-logo" src="${escapeHtml(logo)}" alt="" onerror="this.style.visibility='hidden'">` : ''}<span class="epg-tv-program-meta">${escapeHtml(channelInfo)}</span></div><h4>${escapeHtml(selected?.title || 'NO XMLTV INFORMATION')}</h4><div class="epg-tv-program-meta">${selected ? `${formatEPGTime(selected.start)}–${formatEPGTime(selected.end)}` : 'No XMLTV programme in the current 3-hour window'} · Preview plays muted automatically${escapeHtml(sourceFile)}</div><p>${escapeHtml(selected?.description || 'No programme description is available.')}</p>`;
+        el('epgGuideProgramInfo').innerHTML = `<div style="display:flex;align-items:center;gap:10px;">${logo ? `<img class="epg-tv-channel-logo" src="${escapeHtml(logo)}" alt="" onerror="this.style.visibility='hidden'">` : ''}<span class="epg-tv-program-meta">${escapeHtml(channelInfo)}</span></div><h4>${escapeHtml(selected?.title || 'NO XMLTV INFORMATION')}</h4><div class="epg-tv-program-meta">${selected ? `${formatEPGTime(selected.start)}–${formatEPGTime(selected.end)}` : 'No XMLTV programme in the current 3-hour window'} · Preview plays automatically${escapeHtml(sourceFile)}</div><p>${escapeHtml(selected?.description || 'No programme description is available.')}</p>`;
     }
 
     function stopEPGGuidePreview() {
@@ -9009,10 +9060,19 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         const id = getEPGCompareStreamID(stream);
         const path = `/live/${encodeURIComponent(user.username || 'admin')}/${encodeURIComponent(user.password || '')}/${encodeURIComponent(id)}.ts`;
         const url = `${window.location.origin}${path}`;
-        wrap.innerHTML = '<video id="epgGuideVideo" autoplay muted playsinline controls></video>';
+        wrap.innerHTML = '<video id="epgGuideVideo" autoplay playsinline controls></video>';
         const video = el('epgGuideVideo');
-        video.muted = true;
+        video.muted = false;
         video.autoplay = true;
+        const startPlayback = (playFn) => {
+            const p = playFn();
+            if (p && typeof p.catch === 'function') {
+                p.catch(() => {
+                    video.muted = true;
+                    playFn().catch(() => {});
+                });
+            }
+        };
         if (window.mpegts && mpegts.isSupported()) {
             try {
                 state.epgGuidePlayer = mpegts.createPlayer(
@@ -9029,16 +9089,16 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
                 );
                 state.epgGuidePlayer.attachMediaElement(video);
                 state.epgGuidePlayer.load();
-                state.epgGuidePlayer.play().catch(() => {});
+                startPlayback(() => state.epgGuidePlayer.play());
                 state.epgGuidePlayer.on(mpegts.Events.ERROR, (errType, errDetail) => {
                     if (errDetail === 'FormatUnsupported' || errType === 'DemuxError') {
                         if (state.epgGuidePlayer) { try { state.epgGuidePlayer.destroy(); } catch (_) {} state.epgGuidePlayer = null; }
                         video.src = url;
-                        video.play().catch(() => {});
+                        startPlayback(() => video.play());
                     }
                 });
-            } catch (_) { video.src = url; video.play().catch(() => {}); }
-        } else { video.src = url; video.play().catch(() => {}); }
+            } catch (_) { video.src = url; startPlayback(() => video.play()); }
+        } else { video.src = url; startPlayback(() => video.play()); }
     }
 
     setInterval(() => {
@@ -9095,6 +9155,7 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
             state.epgCustomMappings = mappingsData.mappings || {};
             state.epgCustomMappingSources = mappingsData.sources || {};
             state.epgCustomMappingUpdated = mappingsData.updated || {};
+            state.epgCustomOffsets = mappingsData.offsets || {};
             state.epgSourceOptions = optionsData.channels || [];
 
             if (!state.users || !state.users.length) {
