@@ -65,17 +65,24 @@ type catCacheEntry struct {
 	expiresAt  time.Time
 }
 
+type liveStreamsCacheEntry struct {
+	streams   []xtream.Stream
+	expiresAt time.Time
+}
+
 // Client represent an xtream client
 type Client struct {
 	*xtream.XtreamClient
-	seriesCacheMu    sync.RWMutex
-	seriesCache      seriesCacheEntry
-	seriesCatCacheMu sync.RWMutex
-	seriesCatCache   seriesCatCacheEntry
-	vodCatCacheMu    sync.RWMutex
-	vodCatCache      catCacheEntry
-	liveCatCacheMu   sync.RWMutex
-	liveCatCache     catCacheEntry
+	seriesCacheMu      sync.RWMutex
+	seriesCache        seriesCacheEntry
+	seriesCatCacheMu   sync.RWMutex
+	seriesCatCache     seriesCatCacheEntry
+	vodCatCacheMu      sync.RWMutex
+	vodCatCache        catCacheEntry
+	liveCatCacheMu     sync.RWMutex
+	liveCatCache       catCacheEntry
+	liveStreamsCacheMu sync.RWMutex
+	liveStreamsCache   liveStreamsCacheEntry
 }
 
 // ClearCategoryCache flushes cached categories and series
@@ -95,6 +102,38 @@ func (c *Client) ClearCategoryCache() {
 	c.seriesCacheMu.Lock()
 	c.seriesCache = seriesCacheEntry{}
 	c.seriesCacheMu.Unlock()
+
+	c.liveStreamsCacheMu.Lock()
+	c.liveStreamsCache = liveStreamsCacheEntry{}
+	c.liveStreamsCacheMu.Unlock()
+}
+
+// GetCachedAllLiveStreams returns all upstream live streams, cached briefly to avoid duplicate full-list fetches.
+func (c *Client) GetCachedAllLiveStreams() ([]xtream.Stream, error) {
+	c.liveStreamsCacheMu.RLock()
+	if len(c.liveStreamsCache.streams) > 0 && time.Now().Before(c.liveStreamsCache.expiresAt) {
+		streams := c.liveStreamsCache.streams
+		c.liveStreamsCacheMu.RUnlock()
+		return streams, nil
+	}
+	c.liveStreamsCacheMu.RUnlock()
+
+	streams, err := c.GetLiveStreams("")
+	if err != nil {
+		return nil, err
+	}
+	c.liveStreamsCacheMu.Lock()
+	c.liveStreamsCache = liveStreamsCacheEntry{
+		streams:   streams,
+		expiresAt: time.Now().Add(2 * time.Minute),
+	}
+	c.liveStreamsCacheMu.Unlock()
+	return streams, nil
+}
+
+// GetCachedLiveCategories returns cached upstream live categories without applying Filters.
+func (c *Client) GetCachedLiveCategories() ([]xtream.Category, error) {
+	return c.getCachedLiveCategories()
 }
 
 func (c *Client) getCachedLiveCategories() ([]xtream.Category, error) {
@@ -263,7 +302,13 @@ func (c *Client) Action(config *config.ProxyConfig, action string, q url.Values)
 			}
 		}
 
-		streams, err2 := c.GetLiveStreams(categoryID)
+		var streams []xtream.Stream
+		var err2 error
+		if categoryID == "" {
+			streams, err2 = c.GetCachedAllLiveStreams()
+		} else {
+			streams, err2 = c.GetLiveStreams(categoryID)
+		}
 		if err2 == nil {
 			if hasFilter && categoryID == "" {
 				filtered := make([]xtream.Stream, 0, len(streams))

@@ -185,6 +185,8 @@ func NewServer(cfgData *config.ProxyConfig) (*Config, error) {
 	if dataDir == "" {
 		if fi, err := os.Stat("/data"); err == nil && fi.IsDir() {
 			dataDir = "/data"
+		} else if fi, err := os.Stat("data"); err == nil && fi.IsDir() {
+			dataDir = "data"
 		} else {
 			dataDir = "."
 		}

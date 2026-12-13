@@ -179,6 +179,8 @@ func (c *Config) adminGetCategories(ctx *gin.Context) {
 	var allVod []CatItem
 	var allSeries []CatItem
 	var warnings []string
+	hasMusicCategory := false
+	hasExactMusicCategory := false
 
 	for provIdx, prov := range enabled {
 		client, err := getClientForProvider(prov)
@@ -194,6 +196,12 @@ func (c *Config) adminGetCategories(ctx *gin.Context) {
 
 		if live, err := client.GetLiveCategories(); err == nil {
 			for _, cat := range live {
+				if IsMusicCategoryName(cat.Name) {
+					hasMusicCategory = true
+				}
+				if strings.EqualFold(strings.TrimSpace(cat.Name), VirtualMusicCategoryName) {
+					hasExactMusicCategory = true
+				}
 				catID := fmt.Sprint(cat.ID)
 				if provIdx > 0 {
 					if num, errP := strconv.Atoi(catID); errP == nil {
@@ -242,6 +250,13 @@ func (c *Config) adminGetCategories(ctx *gin.Context) {
 				})
 			}
 		}
+	}
+
+	if hasMusicCategory && !hasExactMusicCategory {
+		allLive = append(allLive, CatItem{
+			ID:   VirtualMusicCategoryID,
+			Name: VirtualMusicCategoryName,
+		})
 	}
 
 	res := gin.H{
@@ -1406,7 +1421,8 @@ func (c *Config) adminRefreshEPGSources(ctx *gin.Context) {
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "EPG enricher not initialized"})
 		return
 	}
-	go c.epgEnricher.RefreshAll(true)
+	force := ctx.Query("force") == "true" || ctx.Query("force") == "1"
+	go c.epgEnricher.RefreshAll(force)
 	ctx.JSON(http.StatusOK, gin.H{
 		"status":  "refreshing",
 		"message": "EPG sources refresh started in background",

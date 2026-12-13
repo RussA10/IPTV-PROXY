@@ -1,6 +1,7 @@
 package server
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -12,7 +13,39 @@ const (
 	ProviderShift = 26
 	// ProviderMask allows up to 31 distinct upstream providers (0..31).
 	ProviderMask = 0x1F
+
+	// VirtualMusicCategoryID is the synthetic live category ID for aggregated MUSIC channels.
+	VirtualMusicCategoryID = "9999001"
+	// VirtualMusicCategoryName is the display name for the aggregated MUSIC live category.
+	VirtualMusicCategoryName = "MUSIC"
 )
+
+// IsMusicCategoryName reports whether an upstream category name represents a MUSIC category.
+func IsMusicCategoryName(name string) bool {
+	return strings.Contains(strings.ToUpper(strings.TrimSpace(name)), "MUSIC")
+}
+
+var (
+	musicChannelContainsKeywords = []string{
+		"STINGRAY",
+		"MC MUSIC",
+		"SIRIUSXM",
+		"SIRIUS XM",
+	}
+	musicChannelWordPrefixRe = regexp.MustCompile(`(?:^|[^A-Z0-9])(TRACE |MTV |NOW |VEVO |XITE |SXM(?:$|[^A-Z0-9]))`)
+)
+
+// IsMusicChannelName reports whether an upstream live channel name belongs in the MUSIC category
+// regardless of its upstream category (e.g., STINGRAY, MC MUSIC, TRACE, MTV, NOW, VEVO, XITE channels).
+func IsMusicChannelName(name string) bool {
+	upper := strings.ToUpper(strings.TrimSpace(name))
+	for _, kw := range musicChannelContainsKeywords {
+		if strings.Contains(upper, kw) {
+			return true
+		}
+	}
+	return musicChannelWordPrefixRe.MatchString(upper)
+}
 
 // EncodeVirtualStreamID encodes a provider index and an original integer stream ID into a collision-free 31-bit integer.
 func EncodeVirtualStreamID(provIdx int, origNum int) int {

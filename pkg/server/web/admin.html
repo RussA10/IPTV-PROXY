@@ -5297,7 +5297,10 @@
         let group = '';
         let title = norm;
 
-        if (norm.includes('|')) {
+        if (norm.toUpperCase() === 'MUSIC') {
+            group = 'MUSIC';
+            title = 'MUSIC';
+        } else if (norm.includes('|')) {
             const parts = norm.split('|');
             const first = parts[0].trim();
             const rest = parts.slice(1).join('|').trim();
@@ -8476,7 +8479,18 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         return '';
     }
 
+    function cleanMusicDisplayTitle(name) {
+        let cleaned = String(name || '').trim();
+        while (true) {
+            const next = cleaned.replace(/^[A-Za-z]{1,12}\s*[-–—]\s*/, '').trim();
+            if (!next || next === cleaned) break;
+            cleaned = next;
+        }
+        return cleaned;
+    }
+
     function getEPGGuideCountry(categoryName, channelName = '') {
+        if (String(categoryName || '').trim().toUpperCase() === 'MUSIC') return 'MUSIC';
         for (const source of [categoryName, channelName]) {
             const tokens = String(source || '').replace(/^\[[^\]]+\]\s*/, '').split(/[|:/–—-]+/).map(token => token.trim()).filter(Boolean);
             for (const token of tokens) {
@@ -8593,11 +8607,16 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
             if (query) return `${stream.num || ''} ${stream.name || ''} ${getEPGCompareStreamID(stream)} ${stream.epg_channel_id || ''} ${categoryName} ${country}`.toLowerCase().includes(query);
             return country === state.epgGuideSelectedCountry && (state.epgGuideSelectedCategory === '*' || String(stream.category_id || stream.categoryId || '') === state.epgGuideSelectedCategory);
         });
-        channels.sort((a, b) => {
-            const numA = Number(a.num || a.stream_id || a.id || 0);
-            const numB = Number(b.num || b.stream_id || b.id || 0);
-            return numA - numB || String(a.name || '').localeCompare(String(b.name || ''));
-        });
+        const isMusicView = !query && state.epgGuideSelectedCountry === 'MUSIC';
+        if (isMusicView) {
+            channels.sort((a, b) => cleanMusicDisplayTitle(a.name).localeCompare(cleanMusicDisplayTitle(b.name), undefined, { sensitivity: 'base' }));
+        } else {
+            channels.sort((a, b) => {
+                const numA = Number(a.num || a.stream_id || a.id || 0);
+                const numB = Number(b.num || b.stream_id || b.id || 0);
+                return numA - numB || String(a.name || '').localeCompare(String(b.name || ''));
+            });
+        }
         const onlyMissingToggle = el('epgGuideOnlyMissing');
         if (onlyMissingToggle) onlyMissingToggle.checked = epgGuideOnlyMissing;
         if (epgGuideOnlyMissing) {
@@ -8626,7 +8645,9 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
             const timeline = renderEPGGuideTimeline(schedule);
             const updatedAt = state.epgCustomMappingUpdated?.[id];
             const updatedLabel = updatedAt ? new Date(updatedAt).toLocaleDateString() : '';
-            return `<button type="button" class="epg-tv-channel-row ${selected ? 'selected' : ''} ${epgGuideOnlyMissing && (epgGuideRevealUntil[id] || 0) > Date.now() ? 'epg-tv-row-found' : ''}" data-guide-stream="${escapeHtml(id)}"><span class="epg-tv-channel-number">${escapeHtml(stream.num || String(index + 1))}</span>${logo ? `<img class="epg-tv-channel-logo" src="${escapeHtml(logo)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : '<span class="epg-tv-channel-logo" aria-hidden="true"></span>'}<strong class="epg-tv-channel-name" title="${escapeHtml(stream.name || '')}">${escapeHtml(stream.name || `Channel ${id}`)}${updatedLabel ? `<small style="display:block;font-size:10px;font-weight:400;color:var(--text-secondary);">ADMIN UPDATED · ${escapeHtml(updatedLabel)}</small>` : ''}</strong><div class="epg-tv-timeline">${timeline}</div></button>`;
+            const displayNum = isMusicView ? String(index + 1) : (stream.num || String(index + 1));
+            const displayName = isMusicView ? (cleanMusicDisplayTitle(stream.name) || `Channel ${id}`) : (stream.name || `Channel ${id}`);
+            return `<button type="button" class="epg-tv-channel-row ${selected ? 'selected' : ''} ${epgGuideOnlyMissing && (epgGuideRevealUntil[id] || 0) > Date.now() ? 'epg-tv-row-found' : ''}" data-guide-stream="${escapeHtml(id)}"><span class="epg-tv-channel-number">${escapeHtml(displayNum)}</span>${logo ? `<img class="epg-tv-channel-logo" src="${escapeHtml(logo)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : '<span class="epg-tv-channel-logo" aria-hidden="true"></span>'}<strong class="epg-tv-channel-name" title="${escapeHtml(stream.name || '')}">${escapeHtml(displayName)}${updatedLabel ? `<small style="display:block;font-size:10px;font-weight:400;color:var(--text-secondary);">ADMIN UPDATED · ${escapeHtml(updatedLabel)}</small>` : ''}</strong><div class="epg-tv-timeline">${timeline}</div></button>`;
         }).join('');
         rows.querySelectorAll('[data-guide-stream]').forEach(button => button.addEventListener('click', () => {
             const stream = visibleChannels.find(item => getEPGCompareStreamID(item) === button.dataset.guideStream);
@@ -8974,6 +8995,18 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         return String(stream.epg_channel_id || '');
     }
 
+    async function parseEPGJSONResponse(res, label) {
+        const text = await res.text();
+        if (!text || !text.trim()) {
+            throw new Error(`${label} returned an empty response (HTTP ${res.status})`);
+        }
+        try {
+            return JSON.parse(text);
+        } catch (err) {
+            throw new Error(`${label} returned invalid JSON: ${err.message}`);
+        }
+    }
+
     async function loadEPGMatchReview() {
         const status = el('epgMatchReviewStatus');
         const button = el('btnLoadEPGMatchReview');
@@ -8984,20 +9017,27 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
                 fetch('/admin/api/epg-channels'), fetch('/admin/api/epg-mappings'), fetch('/admin/api/epg-channel-options')
             ]);
             if (!catalogRes.ok || !mappingsRes.ok || !optionsRes.ok) throw new Error('Could not load the XMLTV catalogue or saved matches');
-            const catalogData = await catalogRes.json();
-            const mappingsData = await mappingsRes.json();
+            const catalogData = await parseEPGJSONResponse(catalogRes, 'XMLTV catalogue');
+            const mappingsData = await parseEPGJSONResponse(mappingsRes, 'EPG mappings');
+            const optionsData = await parseEPGJSONResponse(optionsRes, 'XMLTV options');
             state.epgCatalog = catalogData.channels || [];
             state.epgCustomMappings = mappingsData.mappings || {};
             state.epgCustomMappingSources = mappingsData.sources || {};
             state.epgCustomMappingUpdated = mappingsData.updated || {};
-            state.epgSourceOptions = (await optionsRes.json()).channels || [];
+            state.epgSourceOptions = optionsData.channels || [];
 
+            if (!state.users || !state.users.length) {
+                await loadUsers();
+            }
             const user = (state.users || []).find(item => item.enabled !== false) || (state.users || [])[0] || {};
             const username = user.username || 'admin';
             const password = user.password || '';
             const streamsRes = await fetch(`/player_api.php?username=${encodeURIComponent(username)}&password=${encodeURIComponent(password)}&action=get_live_streams`);
-            if (!streamsRes.ok) throw new Error('Could not load live IPTV channels');
-            const streamsData = await streamsRes.json();
+            if (!streamsRes.ok) {
+                const errText = await streamsRes.text().catch(() => '');
+                throw new Error(`Could not load live IPTV channels (HTTP ${streamsRes.status}${errText ? `: ${errText}` : ''})`);
+            }
+            const streamsData = await parseEPGJSONResponse(streamsRes, 'Live IPTV channels');
             state.epgLiveStreams = Array.isArray(streamsData) ? streamsData : [];
             if (state.epgSourceOptions.length && !state.epgCompareSelectedChannel) state.epgCompareSelectedChannel = state.epgSourceOptions[0];
             renderEPGMatchReview();
