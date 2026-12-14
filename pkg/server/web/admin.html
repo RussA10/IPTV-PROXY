@@ -827,6 +827,54 @@
             white-space: nowrap;
         }
 
+        .backup-server-table tbody tr.backup-testing-row td:first-child {
+            border-left: 5px solid var(--info);
+        }
+
+        .backup-test-progress {
+            margin-bottom: var(--space-3);
+            padding: 12px 14px;
+            border-radius: var(--radius-md);
+            background: var(--bg-inset);
+            box-shadow: var(--shadow-inset);
+            border: 1px solid var(--border-subtle);
+        }
+
+        .backup-test-progress-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: var(--space-3);
+            flex-wrap: wrap;
+            margin-bottom: 8px;
+            font-size: var(--text-secondary);
+        }
+
+        .backup-test-progress-stats {
+            display: inline-flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .backup-test-progress-track {
+            width: 100%;
+            height: 6px;
+            border-radius: 99px;
+            background: var(--bg-elevated);
+            overflow: hidden;
+            border: 1px solid var(--border-subtle);
+        }
+
+        .backup-test-progress-fill {
+            height: 100%;
+            width: 0%;
+            border-radius: 99px;
+            background: var(--color-primary);
+            transition: width 0.25s ease;
+        }
+
         .details-info-grid {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
@@ -3124,6 +3172,7 @@
                 </span>
             </summary>
             <div class="details-body">
+                <div id="backupTestProgress" class="backup-test-progress" style="display:none;"></div>
                 <div id="backupProviderSections"></div>
             </div>
         </details>
@@ -4587,6 +4636,17 @@
         activeStreamCount: 0,
         backupTestResults: {},
         backupTestsRun: {},
+        backupTestState: {
+            running: false,
+            cancelled: false,
+            abortController: null,
+            total: 0,
+            completed: 0,
+            online: 0,
+            offline: 0,
+            testingKeys: new Set(),
+            queuedKeys: new Set()
+        },
         activeGroupFilter: { live: 'ALL', vod: 'ALL', series: 'ALL' },
         viewMode: { live: 'grouped', vod: 'grouped', series: 'grouped' },
         collapsedGroups: { live: {}, vod: {}, series: {} },
@@ -4775,6 +4835,18 @@
     }
 
     function renderFailoverPool() {
+        const { testingKeys, queuedKeys, running } = state.backupTestState;
+        const sortByLatency = (a, b) => {
+            const aOnline = !!(a.test && a.test.online);
+            const bOnline = !!(b.test && b.test.online);
+            if (aOnline !== bOnline) return aOnline ? -1 : 1;
+            if (aOnline && bOnline) {
+                const latencyOrder = (a.test.latency_ms || Number.MAX_SAFE_INTEGER) - (b.test.latency_ms || Number.MAX_SAFE_INTEGER);
+                if (latencyOrder) return latencyOrder;
+            }
+            return a.url.localeCompare(b.url, undefined, { sensitivity: 'base' });
+        };
+
         const groups = (state.providers || []).map((prov, idx) => {
             const name = prov.name || 'Provider ' + (idx + 1);
             const providerId = prov.id || name;
@@ -4794,34 +4866,54 @@
                 })
                 .sort((a, b) => a.url.localeCompare(b.url, undefined, { sensitivity: 'base' }));
             const activeURL = cleanUrl(prov.xtream_base_url || '');
-            const activeServer = state.backupTestsRun[providerId] && activeURL
+            const activeKey = activeURL ? `${providerId}|${activeURL}` : '';
+            const includeActive = !!(activeURL && (state.backupTestsRun[providerId] || testingKeys.has(activeKey) || queuedKeys.has(activeKey)));
+            const activeServer = includeActive
                 ? [{
                     url: prov.xtream_base_url,
                     providerId: prov.id || '',
                     providerKey: providerId,
                     isDefault: true,
-                    test: state.backupTestResults[`${providerId}|${activeURL}`] || null
+                    test: state.backupTestResults[activeKey] || null
                 }]
                 : [];
-            const servers = [...activeServer, ...backups].sort((a, b) => {
-                if (state.backupTestsRun[providerId]) {
-                    if (!!a.isDefault !== !!b.isDefault) return a.isDefault ? -1 : 1;
-                    if (!a.isDefault && !b.isDefault) {
-                        const aOnline = !!(a.test && a.test.online);
-                        const bOnline = !!(b.test && b.test.online);
-                        if (aOnline !== bOnline) return aOnline ? -1 : 1;
-                        if (aOnline && bOnline) {
-                            const latencyOrder = (a.test.latency_ms || Number.MAX_SAFE_INTEGER) - (b.test.latency_ms || Number.MAX_SAFE_INTEGER);
-                            if (latencyOrder) return latencyOrder;
-                        }
-                    }
-                }
-                return a.url.localeCompare(b.url, undefined, { sensitivity: 'base' });
+            const rawServers = [...activeServer, ...backups];
+            const isTestingProvider = rawServers.some(s => {
+                const k = `${providerId}|${cleanUrl(s.url)}`;
+                return testingKeys.has(k) || queuedKeys.has(k);
             });
+
             const testButtonId = `testProviderBackupsBtn-${idx}`;
             let rows = '<tr><td colspan="5" class="subtitle">No backup servers configured.</td></tr>';
-            if (servers.length) {
-                if (state.backupTestsRun[providerId]) {
+            if (rawServers.length) {
+                if (isTestingProvider) {
+                    const testingList = [];
+                    const queuedList = [];
+                    const completedList = [];
+                    rawServers.forEach(server => {
+                        const k = `${providerId}|${cleanUrl(server.url)}`;
+                        if (testingKeys.has(k)) testingList.push(server);
+                        else if (queuedKeys.has(k)) queuedList.push(server);
+                        else if (server.test) completedList.push(server);
+                        else queuedList.push(server);
+                    });
+                    completedList.sort(sortByLatency);
+
+                    const queueSections = [
+                        { title: 'Testing', badgeClass: 'badge-info', list: testingList },
+                        { title: 'Queue', badgeClass: '', list: queuedList },
+                        { title: 'Completed', badgeClass: 'badge-green', list: completedList, note: ' · sorted by speed' }
+                    ].filter(sec => sec.list.length > 0);
+
+                    rows = queueSections.map(sec => `
+                        <tr class="backup-status-group-row"><td colspan="5"><span class="badge ${sec.badgeClass}">${escapeHtml(sec.title)}</span> <span class="subtitle">${sec.list.length} server${sec.list.length === 1 ? '' : 's'}${sec.note || ''}</span></td></tr>
+                        ${sec.list.map(server => renderBackupServerRow(server, idx)).join('')}
+                    `).join('');
+                } else if (state.backupTestsRun[providerId]) {
+                    const servers = [...rawServers].sort((a, b) => {
+                        if (!!a.isDefault !== !!b.isDefault) return a.isDefault ? -1 : 1;
+                        return sortByLatency(a, b);
+                    });
                     const groupedServers = new Map();
                     servers.forEach(server => {
                         const group = server.isDefault
@@ -4841,7 +4933,7 @@
                         ${groupedServers.get(group).map(server => renderBackupServerRow(server, idx)).join('')}
                     `).join('');
                 } else {
-                    rows = servers.map(server => renderBackupServerRow(server, idx)).join('');
+                    rows = rawServers.map(server => renderBackupServerRow(server, idx)).join('');
                 }
             }
 
@@ -4853,7 +4945,7 @@
                             <span class="badge">${backups.length} Backup${backups.length === 1 ? '' : 's'}</span>
                         </span>
                         <span class="details-summary-hint">
-                            <button type="button" class="btn btn-test btn-sm" id="${testButtonId}" ${servers.length || activeURL ? '' : 'disabled'} onclick="event.preventDefault(); event.stopPropagation(); testProviderBackups(${idx})">
+                            <button type="button" class="btn btn-test btn-sm" id="${testButtonId}" ${(rawServers.length || activeURL) && !running ? '' : 'disabled'} onclick="event.preventDefault(); event.stopPropagation(); testProviderBackups(${idx})">
                                 <i data-icon="activity" data-size="14"></i>
                                 <span>Test Provider Backups</span>
                             </button>
@@ -4895,12 +4987,19 @@
     }
 
     function renderBackupServerRow(backup, providerIdx) {
+        const key = `${backup.providerKey}|${cleanUrl(backup.url)}`;
+        const isTesting = state.backupTestState.testingKeys.has(key);
+        const isQueued = state.backupTestState.queuedKeys.has(key);
         const result = backup.test;
-        const status = result
-            ? `<span class="url-pill ${result.online ? 'online' : 'offline'}">${result.online ? 'Online' : 'Offline'}</span>`
-            : '<span class="url-pill">Untested</span>';
-        let speed = 'Unknown';
-        if (result && result.latency_ms > 0) {
+        const status = isTesting
+            ? '<span class="url-pill info"><span class="spinner" style="width:11px;height:11px;border-width:2px;"></span> Testing...</span>'
+            : isQueued
+                ? '<span class="url-pill">Queued</span>'
+                : result
+                    ? `<span class="url-pill ${result.online ? 'online' : 'offline'}">${result.online ? 'Online' : 'Offline'}</span>`
+                    : '<span class="url-pill">Untested</span>';
+        let speed = isTesting ? '<span class="subtitle">Measuring...</span>' : isQueued ? '<span class="subtitle">Waiting</span>' : 'Unknown';
+        if (!isTesting && !isQueued && result && result.latency_ms > 0) {
             const latencyColor = !result.online || result.latency_ms > 900
                 ? 'var(--danger)'
                 : result.latency_ms >= 500
@@ -4908,14 +5007,14 @@
                     : 'var(--success)';
             speed = `<span class="backup-server-latency" style="color:${latencyColor};">${icon('zap', 13)} ${result.latency_ms}&nbsp;ms</span>`;
         }
-        const accountDetails = result
+        const accountDetails = (!isTesting && !isQueued && result)
             ? [
                 result.online ? '' : (result.message || ''),
                 result.exp_date ? `Exp: ${result.exp_date}` : '',
                 result.max_connections ? `Max Conn: ${result.max_connections}` : '',
                 result.categories_count ? `${result.categories_count} live categories` : ''
             ].filter(Boolean).join(' · ') || result.message || 'Unknown'
-            : 'Unknown';
+            : (isTesting ? 'Checking connection...' : isQueued ? 'In queue' : 'Unknown');
         const actions = backup.isDefault ? '' : `
             <div class="backup-server-actions">
                 <button type="button" class="btn btn-test btn-sm" onclick="joinServer('${escapeHtml(escapeJs(backup.url))}', '${escapeHtml(escapeJs(backup.providerId))}')">${icon('zap', 13)} Switch / Join</button>
@@ -4923,8 +5022,13 @@
             </div>
         `;
 
+        const rowClasses = [
+            backup.isDefault ? 'backup-current-server-row' : '',
+            isTesting ? 'backup-testing-row' : ''
+        ].filter(Boolean).join(' ');
+
         return `
-            <tr class="${backup.isDefault ? 'backup-current-server-row' : ''}">
+            <tr class="${rowClasses}">
                 <td><code>${escapeHtml(backup.url)}</code></td>
                 <td>${status}</td>
                 <td>${speed}</td>
@@ -5205,64 +5309,193 @@
         await runBackupTests(providers, document.getElementById('testAllBtn'), true);
     }
 
+    function renderBackupTestProgress() {
+        const el = document.getElementById('backupTestProgress');
+        if (!el) return;
+        const st = state.backupTestState;
+        if (!st.running) {
+            el.style.display = 'none';
+            el.innerHTML = '';
+            return;
+        }
+        const pct = st.total > 0 ? Math.min(100, Math.round((st.completed / st.total) * 100)) : 0;
+        const activeCount = st.testingKeys.size;
+        el.style.display = 'block';
+        el.innerHTML = `
+            <div class="backup-test-progress-header">
+                <div class="backup-test-progress-stats">
+                    <span class="spinner" style="width:14px;height:14px;border-width:2px;"></span>
+                    <strong>Testing in batches of 5</strong>
+                    <span>${st.completed} / ${st.total} (${pct}%)</span>
+                    <span class="badge badge-green">${st.online} Online</span>
+                    <span class="badge badge-danger">${st.offline} Offline</span>
+                    <span class="subtitle">${activeCount} active · ${st.queuedKeys.size} queued</span>
+                </div>
+                <button type="button" class="btn btn-danger btn-sm" onclick="stopBackupTests()">Stop</button>
+            </div>
+            <div class="backup-test-progress-track">
+                <div class="backup-test-progress-fill" style="width:${pct}%;"></div>
+            </div>
+        `;
+    }
+
+    function stopBackupTests() {
+        if (!state.backupTestState.running) return;
+        state.backupTestState.cancelled = true;
+        if (state.backupTestState.abortController) {
+            state.backupTestState.abortController.abort();
+        }
+    }
+
     async function runBackupTests(providers, button, testAll) {
+        if (state.backupTestState.running) {
+            showToast('A backup test is already running', 'info');
+            return;
+        }
         if (!providers.length) {
             showToast('No provider servers configured to test', 'info');
             return;
         }
 
-        const buttonId = button ? button.id : '';
-        const oldText = button ? button.innerHTML : '';
-        if (button) {
-            button.disabled = true;
-            button.innerHTML = '<span class="spinner" style="width:15px;height:15px;"></span> Testing Servers...';
+        const tasks = [];
+        providers.forEach(provider => {
+            const providerId = provider.id || provider.name;
+            const seen = new Set();
+            const primary = cleanUrl(provider.xtream_base_url || '');
+            if (primary) {
+                seen.add(primary);
+                tasks.push({ provider, providerId, url: primary, key: `${providerId}|${primary}` });
+            }
+            (provider.backup_urls || []).forEach(rawUrl => {
+                const u = cleanUrl(String(rawUrl));
+                if (u && !seen.has(u)) {
+                    seen.add(u);
+                    tasks.push({ provider, providerId, url: u, key: `${providerId}|${u}` });
+                }
+            });
+        });
+
+        if (!tasks.length) {
+            showToast('No server URLs available to test', 'info');
+            return;
         }
 
+        const testAllBtn = document.getElementById('testAllBtn');
+        const oldTestAllHtml = testAllBtn ? testAllBtn.innerHTML : '';
+        const buttonId = button ? button.id : '';
+        const oldText = button ? button.innerHTML : '';
+        if (testAllBtn) testAllBtn.disabled = true;
+        if (button) {
+            button.disabled = true;
+            button.innerHTML = '<span class="spinner" style="width:15px;height:15px;"></span> Testing...';
+        }
+
+        const refreshedResults = testAll ? {} : { ...state.backupTestResults };
+        const refreshedSort = testAll ? {} : { ...state.backupTestsRun };
+        providers.forEach(provider => {
+            const providerId = provider.id || provider.name;
+            const prefix = `${providerId}|`;
+            Object.keys(refreshedResults).forEach(key => {
+                if (key.startsWith(prefix)) delete refreshedResults[key];
+            });
+            refreshedSort[providerId] = true;
+        });
+        state.backupTestResults = refreshedResults;
+        state.backupTestsRun = refreshedSort;
+
+        const abortController = new AbortController();
+        state.backupTestState = {
+            running: true,
+            cancelled: false,
+            abortController,
+            total: tasks.length,
+            completed: 0,
+            online: 0,
+            offline: 0,
+            testingKeys: new Set(),
+            queuedKeys: new Set(tasks.map(t => t.key))
+        };
+
+        renderBackupTestProgress();
+        renderFailoverPool();
+
+        const batchSize = 5;
         try {
-            const res = await fetch('/admin/api/providers/test', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ providers })
-            });
-            if (!res.ok) throw new Error('HTTP ' + res.status);
-            const data = await res.json();
-            if (!Array.isArray(data.providers)) throw new Error('Invalid test response');
+            for (let i = 0; i < tasks.length; i += batchSize) {
+                if (state.backupTestState.cancelled) break;
+                const batch = tasks.slice(i, i + batchSize);
 
-            const refreshedResults = testAll ? {} : { ...state.backupTestResults };
-            const refreshedSort = testAll ? {} : { ...state.backupTestsRun };
-            providers.forEach(provider => {
-                const providerId = provider.id || provider.name;
-                const prefix = `${providerId}|`;
-                Object.keys(refreshedResults).forEach(key => {
-                    if (key.startsWith(prefix)) delete refreshedResults[key];
+                batch.forEach(t => {
+                    state.backupTestState.queuedKeys.delete(t.key);
+                    state.backupTestState.testingKeys.add(t.key);
                 });
-                refreshedSort[providerId] = true;
-            });
+                renderBackupTestProgress();
+                renderFailoverPool();
 
-            const backupResults = data.providers.flatMap(provider => provider.results || []);
-            data.providers.forEach(provider => {
-                const providerId = provider.id || provider.name;
-                (provider.results || []).forEach(result => {
-                    refreshedResults[`${providerId}|${cleanUrl(result.url)}`] = result;
+                const byProvider = new Map();
+                batch.forEach(t => {
+                    if (!byProvider.has(t.providerId)) {
+                        byProvider.set(t.providerId, {
+                            ...t.provider,
+                            xtream_base_url: '',
+                            backup_urls: []
+                        });
+                    }
+                    byProvider.get(t.providerId).backup_urls.push(t.url);
                 });
-            });
 
-            state.backupTestResults = refreshedResults;
-            state.backupTestsRun = refreshedSort;
-            renderFailoverPool();
+                const res = await fetch('/admin/api/providers/test', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ providers: Array.from(byProvider.values()) }),
+                    signal: abortController.signal
+                });
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                const data = await res.json();
+                if (!Array.isArray(data.providers)) throw new Error('Invalid test response');
 
-            const onlineCount = backupResults.filter(result => result.online).length;
-            const totalCount = backupResults.length;
-            if (totalCount === 0) {
-                showToast('No server URLs available to test', 'info');
-            } else if (onlineCount > 0) {
-                showToast(`${onlineCount} of ${totalCount} servers are online!`, 'success');
+                data.providers.forEach(provider => {
+                    const providerId = provider.id || provider.name;
+                    (provider.results || []).forEach(result => {
+                        const resKey = `${providerId}|${cleanUrl(result.url)}`;
+                        state.backupTestResults[resKey] = result;
+                        state.backupTestState.completed++;
+                        if (result.online) state.backupTestState.online++;
+                        else state.backupTestState.offline++;
+                    });
+                });
+
+                batch.forEach(t => state.backupTestState.testingKeys.delete(t.key));
+                renderBackupTestProgress();
+                renderFailoverPool();
+            }
+
+            if (state.backupTestState.cancelled) {
+                showToast(`Test stopped (${state.backupTestState.completed}/${state.backupTestState.total} tested)`, 'info');
+            } else if (state.backupTestState.online > 0) {
+                showToast(`${state.backupTestState.online} of ${state.backupTestState.total} servers are online!`, 'success');
             } else {
                 showToast('All selected servers failed to connect', 'error');
             }
         } catch (e) {
-            showToast('Error testing provider servers: ' + e.message, 'error');
+            if (e && e.name === 'AbortError') {
+                showToast(`Test stopped (${state.backupTestState.completed}/${state.backupTestState.total} tested)`, 'info');
+            } else {
+                showToast('Error testing provider servers: ' + e.message, 'error');
+            }
         } finally {
+            state.backupTestState.running = false;
+            state.backupTestState.cancelled = false;
+            state.backupTestState.abortController = null;
+            state.backupTestState.testingKeys.clear();
+            state.backupTestState.queuedKeys.clear();
+            renderBackupTestProgress();
+            renderFailoverPool();
+
+            if (testAllBtn) {
+                testAllBtn.disabled = false;
+                if (!buttonId || buttonId !== 'testAllBtn') testAllBtn.innerHTML = oldTestAllHtml;
+            }
             const currentButton = buttonId ? document.getElementById(buttonId) : null;
             if (currentButton) {
                 currentButton.disabled = false;
