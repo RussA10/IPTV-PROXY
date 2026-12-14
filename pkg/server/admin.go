@@ -1633,21 +1633,29 @@ func (c *Config) adminGetEPGProgramme(ctx *gin.Context) {
 	}
 	now := time.Now()
 	windowed := make([]EPGProgram, 0, len(programmes))
+	upcoming := make([]EPGProgram, 0, 5)
 	var current, next *EPGProgram
 	for i := range programmes {
 		programme := programmes[i]
+		if !now.Before(programme.Start) && now.Before(programme.End) {
+			pCopy := programme
+			current = &pCopy
+		}
+		if programme.Start.After(now) {
+			if next == nil || programme.Start.Before(next.Start) {
+				pCopy := programme
+				next = &pCopy
+			}
+			if len(upcoming) < 5 {
+				upcoming = append(upcoming, programme)
+			}
+		}
 		if !programme.End.After(windowStart) || !programme.Start.Before(windowEnd) {
 			continue
 		}
 		windowed = append(windowed, programme)
-		if !now.Before(programme.Start) && now.Before(programme.End) {
-			current = &programme
-		}
-		if programme.Start.After(now) && (next == nil || programme.Start.Before(next.Start)) {
-			next = &programme
-		}
 	}
-	ctx.JSON(http.StatusOK, gin.H{"current": current, "next": next, "programmes": windowed, "from": windowStart, "to": windowEnd, "hours": windowHours, "offset_minutes": offsetMin})
+	ctx.JSON(http.StatusOK, gin.H{"current": current, "next": next, "upcoming": upcoming, "programmes": windowed, "from": windowStart, "to": windowEnd, "hours": windowHours, "offset_minutes": offsetMin})
 }
 
 func (c *Config) adminSearchEPGProgrammes(ctx *gin.Context) {
