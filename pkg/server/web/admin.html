@@ -1224,6 +1224,30 @@
             border-radius: var(--radius-md);
             background: var(--bg-elevated);
         }
+        .epg-schedule-search-panel {
+            margin-top: var(--space-4);
+            padding: var(--space-4);
+            border: 1px solid var(--border-divider);
+            border-radius: var(--radius-md);
+            background: var(--bg-elevated);
+        }
+        .epg-schedule-search-panel > .form-label {
+            display: block;
+            margin-bottom: 6px;
+        }
+        .epg-schedule-search-bar {
+            display: flex;
+            align-items: center;
+            gap: var(--space-3);
+            flex-wrap: wrap;
+        }
+        .epg-schedule-search-bar > .form-control {
+            flex: 1 1 320px;
+        }
+        .epg-schedule-search-results {
+            max-height: 280px;
+            flex: none;
+        }
         .epg-match-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; }
         .epg-guide-pane { min-width: 0; padding: var(--space-3); border: 1px solid var(--border-divider); border-radius: var(--radius-md); background: var(--bg-inset); }
         .epg-match-schedule-pane { flex: 1 1 0; min-height: 0; overflow: auto; }
@@ -3282,10 +3306,21 @@
                     </section>
                 </div>
             </div>
+            <div class="epg-schedule-search-panel">
+                <label class="form-label" for="epgScheduleSearch">4. Search XMLTV by programme (3h block)</label>
+                <div class="epg-schedule-search-bar">
+                    <input id="epgScheduleSearch" class="form-control" type="search" placeholder="Search programme title or description (e.g. News Morning, Live, your news all morning on spectrum)…" oninput="onEPGScheduleSearchInput()" autocomplete="off">
+                    <span id="epgScheduleSearchStatus" class="help-text"></span>
+                </div>
+                <div class="epg-match-results epg-schedule-search-results" id="epgScheduleResults" role="listbox" aria-label="XMLTV channels matching programme">
+                    <div class="empty-state" style="padding:14px;">Type words from a programme title or description to find matching XMLTV guides in the 3-hour block.</div>
+                </div>
+            </div>
             <div class="epg-match-selected" id="epgMatchSelected">
                 <div class="epg-match-actions">
                     <button type="button" class="btn" onclick="saveEPGMatchReviewAssociation()" id="btnSaveEPGMatchReview" disabled><i data-icon="link" data-size="14"></i><span>Associate channels</span></button>
                     <button type="button" class="btn btn-secondary" onclick="removeEPGMatchReviewAssociation()" id="btnRemoveEPGMatchReview" disabled><i data-icon="unlink" data-size="14"></i><span>Remove current match</span></button>
+                    <span id="epgMatchActionStatus" class="help-text" style="align-self:center;"></span>
                 </div>
                 <div class="help-text" style="margin-top:var(--space-2);">Country/region comes from the provider category when available.</div>
             </div>
@@ -8938,7 +8973,8 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         const id = getEPGCompareStreamID(stream);
         const windowStart = state.epgGuideWindowStart || getEPGGuideWindowStart();
         const cached = state.epgGuideSchedules[id];
-        if (cached && cached._windowStart === windowStart && cached._loadedAt && Date.now() - cached._loadedAt < 180000) return cached;
+        const cacheTTL = (cached && cached.length > 0) ? 180000 : 10000;
+        if (cached && cached._windowStart === windowStart && cached._loadedAt && Date.now() - cached._loadedAt < cacheTTL) return cached;
         const cacheKey = `${id}@${windowStart}`;
         if (state.epgGuideSchedulePromises[cacheKey]) return state.epgGuideSchedulePromises[cacheKey];
         const source = getEPGGuideSourceOption(stream);
@@ -9225,6 +9261,13 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         }, 2000);
     }
 
+    function matchesAllQueryTokens(text, query) {
+        const tokens = String(query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+        if (!tokens.length) return true;
+        const haystack = String(text || '').toLowerCase();
+        return tokens.every(tok => haystack.includes(tok));
+    }
+
     function renderEPGMatchReview() {
         const providerResults = el('epgProviderResults');
         const catalogResults = el('epgCatalogResults');
@@ -9233,12 +9276,22 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         const catalogQuery = (el('epgCatalogSearch')?.value || '').trim().toLowerCase();
         const providerMatches = (state.epgLiveStreams || []).filter(stream => {
             const region = getEPGCompareCategory(stream);
-            return `${stream.name || ''} ${getEPGCompareStreamID(stream)} ${region}`.toLowerCase().includes(providerQuery);
+            return matchesAllQueryTokens(`${stream.name || ''} ${getEPGCompareStreamID(stream)} ${region}`, providerQuery);
         }).slice(0, 100);
-        const catalogMatches = (state.epgSourceOptions || []).filter(channel => {
-            const text = [channel.id, ...(channel.display_names || []), channel.source_name, channel.source_url].join(' ').toLowerCase();
-            return text.includes(catalogQuery);
-        }).slice(0, 100);
+        const catalogFiltered = (state.epgSourceOptions || []).filter(channel => {
+            const text = [channel.id, ...(channel.display_names || []), channel.source_name, channel.source_url].join(' ');
+            return matchesAllQueryTokens(text, catalogQuery);
+        });
+        if (catalogQuery) {
+            catalogFiltered.sort((a, b) => {
+                const aText = [a.id, ...(a.display_names || [])].join(' ').toLowerCase();
+                const bText = [b.id, ...(b.display_names || [])].join(' ').toLowerCase();
+                const aExact = aText.includes(catalogQuery) ? 1 : 0;
+                const bExact = bText.includes(catalogQuery) ? 1 : 0;
+                return bExact - aExact;
+            });
+        }
+        const catalogMatches = catalogFiltered.slice(0, 100);
 
         providerResults.innerHTML = providerMatches.length ? providerMatches.map(stream => {
             const id = getEPGCompareStreamID(stream);
@@ -9283,6 +9336,90 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
 
     let epgReviewProgrammeID = '';
     let epgReviewIndexPoller = null;
+    let epgScheduleSearchTimer = null;
+    let epgScheduleSearchAbort = null;
+    state.epgScheduleSearchResults = [];
+
+    function onEPGScheduleSearchInput() {
+        clearTimeout(epgScheduleSearchTimer);
+        const query = (el('epgScheduleSearch')?.value || '').trim();
+        if (!query) {
+            state.epgScheduleSearchResults = [];
+            if (el('epgScheduleSearchStatus')) el('epgScheduleSearchStatus').textContent = '';
+            const container = el('epgScheduleResults');
+            if (container) container.innerHTML = '<div class="empty-state" style="padding:14px;">Type words from a programme title or description to find matching XMLTV guides in the 3-hour block.</div>';
+            return;
+        }
+        epgScheduleSearchTimer = setTimeout(() => searchEPGScheduleProgrammes(query), 280);
+    }
+
+    async function searchEPGScheduleProgrammes(query) {
+        const container = el('epgScheduleResults');
+        const status = el('epgScheduleSearchStatus');
+        if (!container) return;
+        if (epgScheduleSearchAbort) epgScheduleSearchAbort.abort();
+        epgScheduleSearchAbort = new AbortController();
+        const windowStart = state.epgGuideWindowStart || getEPGGuideWindowStart();
+        if (status) status.textContent = 'Searching 3h XMLTV guides…';
+        container.innerHTML = '<div class="empty-state" style="padding:14px;"><span class="spinner"></span> Searching XMLTV programmes…</div>';
+        try {
+            const params = new URLSearchParams({
+                q: query,
+                from: String(Math.floor(windowStart / 1000)),
+                hours: '3'
+            });
+            const res = await fetch(`/admin/api/epg-search-programmes?${params.toString()}`, { signal: epgScheduleSearchAbort.signal });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            state.epgScheduleSearchResults = data.results || [];
+            if (status) status.textContent = `${state.epgScheduleSearchResults.length} XMLTV channel${state.epgScheduleSearchResults.length === 1 ? '' : 's'} found`;
+            renderEPGScheduleResults();
+        } catch (err) {
+            if (err.name === 'AbortError') return;
+            if (status) status.textContent = 'Search failed';
+            container.innerHTML = `<div class="empty-state" style="padding:14px;">Failed to search programmes: ${escapeHtml(err.message)}</div>`;
+        }
+    }
+
+    function renderEPGScheduleResults() {
+        const container = el('epgScheduleResults');
+        if (!container) return;
+        const results = state.epgScheduleSearchResults || [];
+        if (!results.length) {
+            container.innerHTML = '<div class="empty-state" style="padding:14px;">No XMLTV guides matched that programme in the 3-hour block.</div>';
+            return;
+        }
+        container.innerHTML = results.map(channel => {
+            const name = (channel.display_names && channel.display_names.length) ? channel.display_names[0] : channel.id;
+            const selected = state.epgCompareSelectedChannel && state.epgCompareSelectedChannel.id === channel.id && state.epgCompareSelectedChannel.source_id === channel.source_id;
+            const sourceFile = String(channel.source_url || '').split('/').pop() || channel.source_name || 'XMLTV source';
+            const matchesHtml = (channel.matches || []).slice(0, 3).map(m => `${formatEPGTime(m.start)}–${formatEPGTime(m.end)} · ${m.title}`).join(' | ');
+            return `<button type="button" class="epg-match-option ${selected ? 'selected' : ''}" data-sched-epg-id="${escapeHtml(channel.id)}" data-sched-source-id="${escapeHtml(channel.source_id)}"><span><strong>${escapeHtml(name)} <span class="url-pill">${escapeHtml(channel.region || 'Other')}</span></strong><small><code>${escapeHtml(channel.id)}</code> · ${escapeHtml(sourceFile)}</small><small class="epg-option-now">${escapeHtml(matchesHtml)}</small></span>${selected ? '<span class="url-pill online">Selected</span>' : ''}</button>`;
+        }).join('');
+
+        container.querySelectorAll('[data-sched-epg-id]').forEach(button => button.addEventListener('click', () => {
+            const epgId = button.dataset.schedEpgId;
+            const sourceId = button.dataset.schedSourceId;
+            const existing = (state.epgSourceOptions || []).find(ch => ch.id === epgId && ch.source_id === sourceId);
+            const hit = (state.epgScheduleSearchResults || []).find(ch => ch.id === epgId && ch.source_id === sourceId);
+            if (hit) {
+                const nowMs = Date.now();
+                const currentMatch = (hit.matches || []).find(m => new Date(m.start).getTime() <= nowMs && nowMs < new Date(m.end).getTime()) || null;
+                const upcomingMatches = (hit.matches || []).filter(m => new Date(m.start).getTime() > nowMs);
+                const base = existing || hit;
+                state.epgCompareSelectedChannel = {
+                    ...base,
+                    current: base.current || currentMatch,
+                    upcoming: (base.upcoming && base.upcoming.length) ? base.upcoming : upcomingMatches
+                };
+            } else if (existing) {
+                state.epgCompareSelectedChannel = existing;
+            }
+            epgReviewProgrammeID = '';
+            renderEPGMatchReview();
+            renderEPGScheduleResults();
+        }));
+    }
     function formatEPGTime(value) {
         const date = new Date(value);
         return Number.isNaN(date.getTime()) ? '--:--' : date.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
@@ -9331,26 +9468,44 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         const channel = state.epgCompareSelectedChannel;
         if (!stream || !channel) return;
         const streamID = getEPGCompareStreamID(stream);
+        const saveBtn = el('btnSaveEPGMatchReview');
+        const removeBtn = el('btnRemoveEPGMatchReview');
+        const actionStatus = el('epgMatchActionStatus');
+        const origSaveHtml = saveBtn ? saveBtn.innerHTML : '';
+
         state.epgCustomMappings[streamID] = channel.id;
         state.epgCustomMappingSources[streamID] = channel.source_id;
+
+        if (saveBtn) {
+            saveBtn.disabled = true;
+            saveBtn.innerHTML = '<span class="spinner" style="width:14px;height:14px;border-width:2px;"></span><span>Associating…</span>';
+        }
+        if (removeBtn) removeBtn.disabled = true;
+        if (actionStatus) actionStatus.innerHTML = '<span class="spinner" style="width:12px;height:12px;border-width:2px;vertical-align:middle;margin-right:6px;"></span>Associating channel &amp; loading XMLTV guide…';
+
+        const guideWindow = state.epgGuideWindowStart || getEPGGuideWindowStart();
+        const updatingSchedule = [];
+        updatingSchedule._updating = true;
+        updatingSchedule._windowStart = guideWindow;
+        state.epgGuideSchedules[streamID] = updatingSchedule;
+        state.epgGuideSchedulePending.delete(`${streamID}@${guideWindow}`);
+        renderEPGProviderTVGuideRowsOnly();
+        const guideRow = el('epgGuideChannelRows')?.querySelector(`[data-guide-stream="${CSS.escape(streamID)}"]`);
+        if (guideRow) guideRow.scrollIntoView({ block: 'nearest' });
+
         try {
             await saveEPGMatchReviewMappings();
-            const guideWindow = state.epgGuideWindowStart || getEPGGuideWindowStart();
-            const updatingSchedule = [];
-            updatingSchedule._updating = true;
-            updatingSchedule._windowStart = guideWindow;
-            state.epgGuideSchedules[streamID] = updatingSchedule;
-            state.epgGuideSchedulePending.delete(`${streamID}@${guideWindow}`);
-            renderEPGProviderTVGuideRowsOnly();
-            const guideRow = el('epgGuideChannelRows')?.querySelector(`[data-guide-stream="${CSS.escape(streamID)}"]`);
-            if (guideRow) guideRow.scrollIntoView({ block: 'nearest' });
-            showToast('Association saved. Updating the XMLTV guide…', 'info');
             const updatedSchedule = await fetchEPGGuideSchedule(stream);
             renderEPGGuideProgramInfo(stream, updatedSchedule);
             renderEPGProviderTVGuideRowsOnly();
+            if (actionStatus) actionStatus.textContent = `Associated with ${channel.id}`;
             showToast(`Associated ${stream.name || 'channel'} with ${channel.id}`, 'success');
         } catch (error) {
+            if (actionStatus) actionStatus.textContent = '';
             showToast(`Failed to save EPG match: ${error.message}`, 'error');
+        } finally {
+            if (saveBtn) saveBtn.innerHTML = origSaveHtml;
+            renderEPGMatchReview();
         }
     }
 

@@ -1,6 +1,10 @@
 package server
 
 import (
+	"bytes"
+	"compress/gzip"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -337,5 +341,122 @@ func TestChannelOffsetAndXMLTV(t *testing.T) {
 	// Original stored slice must remain unmutated
 	if !e.programsMap["bblack.id"][0].Start.Equal(start) {
 		t.Fatalf("expected underlying programsMap slice to remain unmutated")
+	}
+}
+
+func TestSearchProgrammes(t *testing.T) {
+	winStart := time.Date(2026, 12, 14, 8, 0, 0, 0, time.UTC)
+	winEnd := winStart.Add(3 * time.Hour)
+
+	e := &EPGEnricher{
+		sources: []EPGSourceItem{
+			{ID: "src1", Name: "USA List", URL: "https://example.com/unitedstates.xml.gz", Enabled: true},
+		},
+		sourceChannels: map[string][]EPGChannel{
+			"src1": {
+				{ID: "NECN.us", DisplayNames: []string{"NECN New England Cable News"}},
+				{ID: "Other.us", DisplayNames: []string{"Other News"}},
+			},
+		},
+		sourcePrograms: map[string]map[string][]EPGProgram{
+			"src1": {
+				"NECN.us": {
+					{
+						Title:       "Morning News",
+						Description: "Live, your news all morning on spectrum.",
+						Start:       winStart.Add(30 * time.Minute),
+						End:         winStart.Add(90 * time.Minute),
+					},
+				},
+				"Other.us": {
+					{
+						Title:       "Late Show",
+						Description: "Comedy tonight.",
+						Start:       winStart.Add(4 * time.Hour),
+						End:         winStart.Add(5 * time.Hour),
+					},
+				},
+			},
+		},
+		sourceIndexes: map[string]map[string]string{},
+	}
+
+	res1 := e.SearchProgrammes("News Morning", winStart, winEnd)
+	if len(res1) != 1 || res1[0].ID != "NECN.us" {
+		t.Fatalf("expected NECN.us for 'News Morning', got %+v", res1)
+	}
+
+	res2 := e.SearchProgrammes("Live, your news all morning on spectrum", winStart, winEnd)
+	if len(res2) != 1 || res2[0].ID != "NECN.us" {
+		t.Fatalf("expected NECN.us for full description query, got %+v", res2)
+	}
+
+	res3 := e.SearchProgrammes("Comedy", winStart, winEnd)
+	if len(res3) != 0 {
+		t.Fatalf("expected 0 results outside 3h window, got %+v", res3)
+	}
+}
+
+func TestSearchProgrammesPrunedGzipCache(t *testing.T) {
+	tmpDir := t.TempDir()
+	cacheDir := filepath.Join(tmpDir, "epg_cache")
+	if err := os.MkdirAll(cacheDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().UTC().Truncate(time.Hour)
+	startStr := now.Add(-30 * time.Minute).Format("20060102150405 -0700")
+	stopStr := now.Add(90 * time.Minute).Format("20060102150405 -0700")
+	xmlPayload := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<tv>
+  <channel id="ACC.Digital.Network.us2">
+    <display-name>ACC Digital Network</display-name>
+  </channel>
+  <programme start="%s" stop="%s" channel="ACC.Digital.Network.us2">
+    <title>2022 Women's Lacrosse Championship -- Boston College vs. North Carolina</title>
+  </programme>
+</tv>`, startStr, stopStr)
+
+	src := EPGSourceItem{
+		ID:      "src_us2",
+		Name:    "us United States",
+		URL:     "https://example.com/epg_ripper_US2.xml.gz",
+		Enabled: true,
+	}
+	e := &EPGEnricher{
+		cacheDir: cacheDir,
+		sources:  []EPGSourceItem{src},
+		sourceChannels: map[string][]EPGChannel{
+			src.ID: {{ID: "ACC.Digital.Network.us2", DisplayNames: []string{"ACC Digital Network"}}},
+		},
+		sourcePrograms:       map[string]map[string][]EPGProgram{},
+		sourceIndexes:        map[string]map[string]string{},
+		programsMap:          map[string][]EPGProgram{},
+		categoryPrograms:     map[string]map[string][]EPGProgram{},
+		customMappings:       map[string]string{"71501": "ACC.Digital.Network.us2"},
+		customMappingSources: map[string]string{"71501": src.ID},
+		programsPruned:       true,
+	}
+
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	if _, err := gz.Write([]byte(xmlPayload)); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(e.cacheFilePath(src.ID), buf.Bytes(), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	results := e.SearchProgrammes("women", now, now.Add(3*time.Hour))
+	if len(results) != 1 || results[0].ID != "ACC.Digital.Network.us2" {
+		t.Fatalf("expected ACC.Digital.Network.us2 from pruned gzip cache, got %+v", results)
+	}
+
+	e.EnsureMappedProgramsLoaded()
+	if len(e.sourcePrograms[src.ID]["ACC.Digital.Network.us2"]) != 1 {
+		t.Fatalf("expected EnsureMappedProgramsLoaded to load gzipped programme into sourcePrograms")
 	}
 }
