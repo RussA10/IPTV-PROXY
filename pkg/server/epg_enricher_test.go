@@ -4,11 +4,16 @@ import (
 	"bytes"
 	"compress/gzip"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gin-gonic/gin"
 )
 
 func TestParseXMLTVTimestampFast(t *testing.T) {
@@ -458,5 +463,132 @@ func TestSearchProgrammesPrunedGzipCache(t *testing.T) {
 	e.EnsureMappedProgramsLoaded()
 	if len(e.sourcePrograms[src.ID]["ACC.Digital.Network.us2"]) != 1 {
 		t.Fatalf("expected EnsureMappedProgramsLoaded to load gzipped programme into sourcePrograms")
+	}
+}
+
+func TestPrunedChannelOptionsAndLookupKeepPreview(t *testing.T) {
+	now := time.Now().UTC()
+	src := EPGSourceItem{
+		ID:      "src_usa",
+		Name:    "USA List",
+		URL:     "https://example.com/unitedstates.xml.gz",
+		Enabled: true,
+	}
+	e := &EPGEnricher{
+		sources: []EPGSourceItem{src},
+		channels: map[string]EPGChannel{
+			"used.us":  {ID: "used.us", DisplayNames: []string{"Used US"}},
+			"FXMHD.us": {ID: "FXMHD.us", DisplayNames: []string{"FXMHD.us"}},
+		},
+		channelIndex: map[string]string{
+			"used.us":  "used.us",
+			"fxmhd.us": "FXMHD.us",
+		},
+		programsMap: map[string][]EPGProgram{
+			"used.us": {
+				{Title: "Used Show", Start: now.Add(-15 * time.Minute), End: now.Add(45 * time.Minute)},
+			},
+			"FXMHD.us": {
+				{Title: "Can-Can", Description: "Musical comedy", Start: now.Add(-25 * time.Minute), End: now.Add(110 * time.Minute)},
+				{Title: "Next Movie", Description: "Drama", Start: now.Add(110 * time.Minute), End: now.Add(230 * time.Minute)},
+			},
+		},
+		categoryPrograms: map[string]map[string][]EPGProgram{},
+		categoryIndexes:  map[string]map[string]string{},
+		sourceChannels: map[string][]EPGChannel{
+			src.ID: {
+				{ID: "used.us", DisplayNames: []string{"Used US"}},
+				{ID: "FXMHD.us", DisplayNames: []string{"FXMHD.us"}},
+			},
+		},
+		sourcePrograms: map[string]map[string][]EPGProgram{
+			src.ID: {
+				"used.us": {
+					{Title: "Used Show", Start: now.Add(-15 * time.Minute), End: now.Add(45 * time.Minute)},
+				},
+				"FXMHD.us": {
+					{Title: "Can-Can", Description: "Musical comedy", Start: now.Add(-25 * time.Minute), End: now.Add(110 * time.Minute)},
+					{Title: "Next Movie", Description: "Drama", Start: now.Add(110 * time.Minute), End: now.Add(230 * time.Minute)},
+				},
+			},
+		},
+		sourceIndexes: map[string]map[string]string{
+			src.ID: {"used.us": "used.us", "fxmhd.us": "FXMHD.us"},
+		},
+	}
+	e.SetActiveTargetsProvider(func() []StreamRoutingTarget {
+		return []StreamRoutingTarget{
+			{VirtualID: "1", OriginalID: "1", StreamType: "live", Name: "Used US", EPGChannelID: "used.us"},
+		}
+	})
+
+	e.PruneUnusedPrograms()
+
+	if _, exists := e.sourcePrograms[src.ID]["FXMHD.us"]; exists {
+		t.Fatalf("expected full FXMHD.us schedule to be pruned from sourcePrograms")
+	}
+
+	opts := e.GetEPGChannelOptions(now)
+	var fxmOpt *EPGChannelOption
+	for i := range opts {
+		if opts[i].ID == "FXMHD.us" {
+			fxmOpt = &opts[i]
+			break
+		}
+	}
+	if fxmOpt == nil || fxmOpt.Current == nil || fxmOpt.Current.Title != "Can-Can" {
+		t.Fatalf("expected FXMHD.us current programme 'Can-Can' in options after pruning, got %+v", fxmOpt)
+	}
+	if len(fxmOpt.Upcoming) != 1 || fxmOpt.Upcoming[0].Title != "Next Movie" {
+		t.Fatalf("expected FXMHD.us upcoming programme 'Next Movie' after pruning, got %+v", fxmOpt.Upcoming)
+	}
+
+	progs := e.LookupProgrammesFromSource("FXMHD.us", "FXMHD.us", src.ID)
+	if len(progs) != 2 || progs[0].Title != "Can-Can" {
+		t.Fatalf("expected LookupProgrammesFromSource to return preview programmes for unmapped channel, got %+v", progs)
+	}
+}
+
+func TestGzipMiddleware(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(gzipMiddleware())
+	r.GET("/json", func(ctx *gin.Context) {
+		ctx.JSON(http.StatusOK, gin.H{"hello": strings.Repeat("world ", 100)})
+	})
+	r.GET("/unauth", func(ctx *gin.Context) {
+		ctx.AbortWithStatus(http.StatusUnauthorized)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/json", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	if rec.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("expected Content-Encoding: gzip, got %q", rec.Header().Get("Content-Encoding"))
+	}
+	gz, err := gzip.NewReader(rec.Body)
+	if err != nil {
+		t.Fatalf("failed to read gzip body: %v", err)
+	}
+	body, err := io.ReadAll(gz)
+	_ = gz.Close()
+	if err != nil || !strings.Contains(string(body), "world world") {
+		t.Fatalf("unexpected decompressed body: %v / %s", err, string(body))
+	}
+
+	req2 := httptest.NewRequest(http.MethodGet, "/unauth", nil)
+	req2.Header.Set("Accept-Encoding", "gzip")
+	rec2 := httptest.NewRecorder()
+	r.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401, got %d", rec2.Code)
+	}
+	if rec2.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("expected empty Content-Encoding on empty 401 response, got %q", rec2.Header().Get("Content-Encoding"))
 	}
 }

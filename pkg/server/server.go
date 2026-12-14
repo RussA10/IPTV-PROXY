@@ -129,6 +129,7 @@ type Config struct {
 
 	streamRoutingMap      map[string]StreamRoutingTarget
 	streamTypedRoutingMap map[string]StreamRoutingTarget
+	fullLiveCatalogLoaded bool
 	streamRoutingLock     sync.RWMutex
 	vodMetadataTried      sync.Map
 	seriesCacheSaveMu     sync.Mutex
@@ -211,7 +212,12 @@ func NewServer(cfgData *config.ProxyConfig) (*Config, error) {
 	})
 	cfg.userManager = config.NewUserManager(usersPath, cfgData.User.String(), cfgData.Password.String())
 	cfg.epgEnricher = NewEPGEnricher(filepath.Join(dataDir, "epg_sources.json"), filepath.Join(dataDir, "epg_mappings.json"))
-	cfg.epgEnricher.SetActiveTargetsProvider(cfg.GetLiveStreamMetadataList)
+	cfg.epgEnricher.SetActiveTargetsProvider(func() []StreamRoutingTarget {
+		if !cfg.IsFullLiveCatalogLoaded() {
+			return nil
+		}
+		return cfg.GetLiveStreamMetadataList()
+	})
 	cfg.epgEnricher.SetOnUpdate(func() {
 		cfg.InvalidateEPGCaches()
 	})
@@ -679,11 +685,7 @@ func (c *Config) RegisterStreamTargetsBatch(targets map[string]StreamRoutingTarg
 	if c.streamTypedRoutingMap == nil {
 		c.streamTypedRoutingMap = make(map[string]StreamRoutingTarget, len(targets))
 	}
-	hasLiveTarget := false
 	for k, v := range targets {
-		if v.StreamType == "live" {
-			hasLiveTarget = true
-		}
 		typedTarget := v
 		if typedTarget.StreamType != "" {
 			typedKey := typedTarget.StreamType + ":" + k
@@ -699,7 +701,27 @@ func (c *Config) RegisterStreamTargetsBatch(targets map[string]StreamRoutingTarg
 		c.streamRoutingMap[k] = untypedTarget
 	}
 	c.streamRoutingLock.Unlock()
-	if hasLiveTarget && c.epgEnricher != nil {
+}
+
+// IsFullLiveCatalogLoaded reports whether the complete live stream catalog (across all categories) has been registered.
+func (c *Config) IsFullLiveCatalogLoaded() bool {
+	if c == nil {
+		return false
+	}
+	c.streamRoutingLock.RLock()
+	defer c.streamRoutingLock.RUnlock()
+	return c.fullLiveCatalogLoaded
+}
+
+// MarkFullLiveCatalogLoaded marks the full live stream catalog as loaded and triggers safe EPG schedule pruning.
+func (c *Config) MarkFullLiveCatalogLoaded() {
+	if c == nil {
+		return
+	}
+	c.streamRoutingLock.Lock()
+	c.fullLiveCatalogLoaded = true
+	c.streamRoutingLock.Unlock()
+	if c.epgEnricher != nil {
 		c.epgEnricher.PruneUnusedPrograms()
 	}
 }
@@ -893,7 +915,7 @@ func (c *Config) GetLiveStreamMetadataList() []StreamRoutingTarget {
 
 // EnsureLiveStreamMetadataLoaded pre-populates stream targets from the primary provider if the catalog is empty.
 func (c *Config) EnsureLiveStreamMetadataLoaded() {
-	if len(c.GetLiveStreamMetadataList()) > 0 {
+	if c.IsFullLiveCatalogLoaded() {
 		return
 	}
 	enabled := c.GetEnabledProvidersOrFallback()
@@ -934,6 +956,7 @@ func (c *Config) EnsureLiveStreamMetadataLoaded() {
 		}
 	}
 	c.RegisterStreamTargetsBatch(batch)
+	c.MarkFullLiveCatalogLoaded()
 }
 
 // ResolveTargetStream resolves which upstream provider and original stream ID a client request belongs to.

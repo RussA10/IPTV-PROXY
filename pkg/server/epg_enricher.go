@@ -212,6 +212,13 @@ type EPGEnricher struct {
 	searchWindowEnd       time.Time
 	searchWindowBuiltAt   time.Time
 	searchWindowPrograms  map[string]map[string][]EPGProgram
+	previewWindowStart    time.Time
+	previewWindowEnd      time.Time
+	previewBuiltAt        time.Time
+	previewPrograms       map[string]map[string][]EPGProgram
+	optionsCache          []EPGChannelOption
+	optionsCacheAt        time.Time
+	optionsCacheRefTime   time.Time
 	activeTargetsProvider func() []StreamRoutingTarget
 	onUpdate              func()
 }
@@ -743,26 +750,42 @@ func (e *EPGEnricher) GetChannelIcon(epgID string) string {
 }
 
 func (e *EPGEnricher) GetEPGChannelOptions(now time.Time) []EPGChannelOption {
-	e.mu.RLock()
-	defer e.mu.RUnlock()
+	e.ensurePreviewWindow(now)
 
-	options := make([]EPGChannelOption, 0, len(e.channels))
+	e.mu.RLock()
+	refDiff := now.Sub(e.optionsCacheRefTime)
+	if refDiff < 0 {
+		refDiff = -refDiff
+	}
+	if len(e.optionsCache) > 0 && time.Since(e.optionsCacheAt) < 30*time.Second && refDiff < time.Minute {
+		cached := make([]EPGChannelOption, len(e.optionsCache))
+		copy(cached, e.optionsCache)
+		e.mu.RUnlock()
+		return cached
+	}
+
+	type sortableOption struct {
+		opt     EPGChannelOption
+		sortKey string
+	}
+	items := make([]sortableOption, 0, len(e.channels))
 	sourceByID := make(map[string]EPGSourceItem, len(e.sources))
 	for _, item := range e.sources {
 		sourceByID[item.ID] = item
 	}
 	for sourceID, channels := range e.sourceChannels {
 		programMap := e.sourcePrograms[sourceID]
+		previewMap := e.previewPrograms[sourceID]
+		windowMap := e.searchWindowPrograms[sourceID]
 		channelIndex := e.sourceIndexes[sourceID]
 		source := sourceByID[sourceID]
 		region := epgSourceRegion(source)
 		for _, channel := range channels {
-			ordered := programMap[channel.ID]
-			if len(ordered) == 0 {
-				if canonicalID := channelIndex[strings.ToLower(channel.ID)]; canonicalID != "" {
-					ordered = programMap[canonicalID]
-				}
+			canonicalID := ""
+			if channelIndex != nil {
+				canonicalID = channelIndex[strings.ToLower(channel.ID)]
 			}
+			ordered := lookupChannelProgramsInMaps(channel.ID, canonicalID, programMap, previewMap, windowMap)
 			option := EPGChannelOption{
 				EPGChannel: channel,
 				SourceID:   sourceID,
@@ -789,27 +812,59 @@ func (e *EPGEnricher) GetEPGChannelOptions(now time.Time) []EPGChannelOption {
 					}
 				}
 			}
-			options = append(options, option)
+			displayKey := channel.ID
+			if len(channel.DisplayNames) > 0 && channel.DisplayNames[0] != "" {
+				displayKey = channel.DisplayNames[0]
+			}
+			items = append(items, sortableOption{
+				opt:     option,
+				sortKey: strings.ToLower(displayKey),
+			})
 		}
 	}
-	sort.Slice(options, func(i, j int) bool {
-		nameI := options[i].ID
-		if len(options[i].DisplayNames) > 0 {
-			nameI = options[i].DisplayNames[0]
-		}
-		nameJ := options[j].ID
-		if len(options[j].DisplayNames) > 0 {
-			nameJ = options[j].DisplayNames[0]
-		}
-		if strings.EqualFold(nameI, nameJ) {
-			if options[i].Region == options[j].Region {
-				return options[i].SourceName < options[j].SourceName
+	e.mu.RUnlock()
+
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].sortKey == items[j].sortKey {
+			if items[i].opt.Region == items[j].opt.Region {
+				return items[i].opt.SourceName < items[j].opt.SourceName
 			}
-			return options[i].Region < options[j].Region
+			return items[i].opt.Region < items[j].opt.Region
 		}
-		return strings.ToLower(nameI) < strings.ToLower(nameJ)
+		return items[i].sortKey < items[j].sortKey
 	})
-	return options
+
+	options := make([]EPGChannelOption, len(items))
+	for i := range items {
+		options[i] = items[i].opt
+	}
+
+	e.mu.Lock()
+	e.optionsCache = options
+	e.optionsCacheAt = time.Now()
+	e.optionsCacheRefTime = now
+	e.mu.Unlock()
+
+	out := make([]EPGChannelOption, len(options))
+	copy(out, options)
+	return out
+}
+
+func lookupChannelProgramsInMaps(channelID, canonicalID string, maps ...map[string][]EPGProgram) []EPGProgram {
+	for _, m := range maps {
+		if len(m) == 0 {
+			continue
+		}
+		if progs := m[channelID]; len(progs) > 0 {
+			return progs
+		}
+		if canonicalID != "" {
+			if progs := m[canonicalID]; len(progs) > 0 {
+				return progs
+			}
+		}
+	}
+	return nil
 }
 
 // fetchEPGStream downloads an external EPG XMLTV file.
@@ -952,6 +1007,7 @@ func (e *EPGEnricher) refreshSources(force bool, onlyID string) {
 		e.mu.Lock()
 		e.isRefreshing = false
 		e.searchWindowPrograms = nil
+		e.optionsCache = nil
 		updateFn := e.onUpdate
 		e.mu.Unlock()
 
@@ -1203,14 +1259,22 @@ func (e *EPGEnricher) refreshSources(force bool, onlyID string) {
 	}
 
 	if usedIDs, ok := e.collectUsedEPGChannelIDs(newIndex, categoryIndexes, newSourceIndexes); ok {
+		prevStart, prevEnd := now.Add(-1*time.Hour), now.Add(6*time.Hour)
+		preview := extractPreviewWindowPrograms(newSourcePrograms, prevStart, prevEnd)
 		kept, dropped := pruneProgramMaps(usedIDs, newProgMap, categoryPrograms, newSourcePrograms)
 		log.Printf("[iptv-proxy] Pruned unused EPG schedules: kept %d active channel schedules, dropped %d unused", kept, dropped)
 		e.mu.Lock()
 		e.programsPruned = true
+		e.previewPrograms = preview
+		e.previewWindowStart = prevStart
+		e.previewWindowEnd = prevEnd
+		e.previewBuiltAt = now
 	} else {
 		e.mu.Lock()
 		e.programsPruned = false
+		e.previewPrograms = nil
 	}
+	e.optionsCache = nil
 	e.programsMap = newProgMap
 	e.channels = newChannels
 	e.channelIndex = newIndex
@@ -1998,14 +2062,23 @@ func (e *EPGEnricher) LookupProgrammes(channelName, epgID string) []EPGProgram {
 			}
 		}
 	}
+
+	if e.programsPruned {
+		if progs := e.lookupPrunedWindowLocked(candidates, ""); len(progs) > 0 {
+			return progs
+		}
+		e.mu.RUnlock()
+		e.ensurePreviewWindow(time.Now())
+		e.mu.RLock()
+		if progs := e.lookupPrunedWindowLocked(candidates, ""); len(progs) > 0 {
+			return progs
+		}
+	}
 	return ParseLiveEventFromChannelName(channelName, time.Now())
 }
 
 func (e *EPGEnricher) LookupProgrammesFromSource(channelName, epgID, sourceID string) []EPGProgram {
 	if sourceID != "" {
-		e.mu.RLock()
-		programMap := e.sourcePrograms[sourceID]
-		channelIndex := e.sourceIndexes[sourceID]
 		normName := NormalizeEPGChannelKey(channelName)
 		keys := []string{
 			epgID,
@@ -2015,6 +2088,9 @@ func (e *EPGEnricher) LookupProgrammesFromSource(channelName, epgID, sourceID st
 			fallbackNormChannelName(channelName, normName),
 			extractBroadcastCallsignKey(channelName, epgID),
 		}
+		e.mu.RLock()
+		programMap := e.sourcePrograms[sourceID]
+		channelIndex := e.sourceIndexes[sourceID]
 		for _, key := range keys {
 			if key == "" {
 				continue
@@ -2032,10 +2108,74 @@ func (e *EPGEnricher) LookupProgrammesFromSource(channelName, epgID, sourceID st
 				}
 			}
 		}
+		pruned := e.programsPruned
+		if pruned {
+			if progs := e.lookupPrunedWindowLocked(keys, sourceID); len(progs) > 0 {
+				e.mu.RUnlock()
+				return progs
+			}
+		}
 		e.mu.RUnlock()
+		if pruned {
+			e.ensurePreviewWindow(time.Now())
+			e.mu.RLock()
+			progs := e.lookupPrunedWindowLocked(keys, sourceID)
+			e.mu.RUnlock()
+			if len(progs) > 0 {
+				return progs
+			}
+		}
 		return nil
 	}
 	return e.LookupProgrammes(channelName, epgID)
+}
+
+func (e *EPGEnricher) lookupPrunedWindowLocked(keys []string, onlySourceID string) []EPGProgram {
+	checkSource := func(srcID string) []EPGProgram {
+		channelIndex := e.sourceIndexes[srcID]
+		for _, winSourceMap := range []map[string]map[string][]EPGProgram{e.searchWindowPrograms, e.previewPrograms} {
+			if winSourceMap == nil {
+				continue
+			}
+			programMap := winSourceMap[srcID]
+			if len(programMap) == 0 {
+				continue
+			}
+			for _, key := range keys {
+				if key == "" {
+					continue
+				}
+				if programs := programMap[key]; len(programs) > 0 {
+					return append([]EPGProgram(nil), programs...)
+				}
+				if channelIndex != nil {
+					if canonicalID := channelIndex[key]; canonicalID != "" {
+						if programs := programMap[canonicalID]; len(programs) > 0 {
+							return append([]EPGProgram(nil), programs...)
+						}
+					}
+				}
+			}
+		}
+		return nil
+	}
+	if onlySourceID != "" {
+		return checkSource(onlySourceID)
+	}
+	for _, s := range e.sources {
+		if !s.Enabled {
+			continue
+		}
+		if progs := checkSource(s.ID); len(progs) > 0 {
+			return progs
+		}
+	}
+	for srcID := range e.sourceChannels {
+		if progs := checkSource(srcID); len(progs) > 0 {
+			return progs
+		}
+	}
+	return nil
 }
 
 // EnrichXtreamEPGListings enriches Xtream Codes player_api JSON epg_listings.
@@ -2602,7 +2742,8 @@ func pruneProgramMaps(
 	return kept, dropped
 }
 
-// PruneUnusedPrograms drops EPG schedules for unmapped/unused XMLTV channels from memory.
+// PruneUnusedPrograms drops EPG schedules for unmapped/unused XMLTV channels from memory,
+// while retaining a compact rolling preview window so Admin XMLTV channel browsing stays populated.
 func (e *EPGEnricher) PruneUnusedPrograms() {
 	if e == nil {
 		return
@@ -2622,15 +2763,151 @@ func (e *EPGEnricher) PruneUnusedPrograms() {
 		return
 	}
 
+	now := time.Now()
+	prevStart, prevEnd := now.Add(-1*time.Hour), now.Add(6*time.Hour)
+
 	e.mu.Lock()
 	if e.programsPruned {
 		e.mu.Unlock()
 		return
 	}
+	preview := extractPreviewWindowPrograms(e.sourcePrograms, prevStart, prevEnd)
 	kept, dropped := pruneProgramMaps(usedIDs, e.programsMap, e.categoryPrograms, e.sourcePrograms)
 	e.programsPruned = true
+	e.previewPrograms = preview
+	e.previewWindowStart = prevStart
+	e.previewWindowEnd = prevEnd
+	e.previewBuiltAt = now
+	e.optionsCache = nil
 	e.mu.Unlock()
 	log.Printf("[iptv-proxy] Pruned unused EPG schedules: kept %d active channel schedules, dropped %d unused", kept, dropped)
+}
+
+func extractPreviewWindowPrograms(
+	srcPrograms map[string]map[string][]EPGProgram,
+	winStart, winEnd time.Time,
+) map[string]map[string][]EPGProgram {
+	if len(srcPrograms) == 0 {
+		return nil
+	}
+	out := make(map[string]map[string][]EPGProgram, len(srcPrograms))
+	for srcID, chMap := range srcPrograms {
+		if len(chMap) == 0 {
+			continue
+		}
+		compactMap := make(map[string][]EPGProgram, len(chMap))
+		for cid, progs := range chMap {
+			var slice []EPGProgram
+			for i := range progs {
+				p := progs[i]
+				if !p.End.After(winStart) || !p.Start.Before(winEnd) {
+					continue
+				}
+				slice = append(slice, EPGProgram{
+					Title:      p.Title,
+					Start:      p.Start,
+					End:        p.End,
+					SourceName: p.SourceName,
+					SourceURL:  p.SourceURL,
+				})
+			}
+			if len(slice) > 0 {
+				compactMap[cid] = slice
+			}
+		}
+		if len(compactMap) > 0 {
+			out[srcID] = compactMap
+		}
+	}
+	return out
+}
+
+// EnsureWindowLoaded ensures the pruned preview window covers refTime when schedules are pruned.
+func (e *EPGEnricher) EnsureWindowLoaded(refTime time.Time) {
+	e.ensurePreviewWindow(refTime)
+}
+
+func (e *EPGEnricher) ensurePreviewWindow(refTime time.Time) {
+	if e == nil {
+		return
+	}
+	e.mu.RLock()
+	if !e.programsPruned {
+		e.mu.RUnlock()
+		return
+	}
+	valid := e.previewPrograms != nil &&
+		!refTime.Before(e.previewWindowStart) &&
+		!refTime.Add(90*time.Minute).After(e.previewWindowEnd) &&
+		time.Since(e.previewBuiltAt) < 2*time.Hour
+	if valid {
+		e.mu.RUnlock()
+		return
+	}
+	var sourcesCopy []EPGSourceItem
+	for _, s := range e.sources {
+		if s.Enabled {
+			sourcesCopy = append(sourcesCopy, s)
+		}
+	}
+	e.mu.RUnlock()
+
+	if len(sourcesCopy) == 0 {
+		return
+	}
+
+	winStart := refTime.Add(-1 * time.Hour)
+	winEnd := refTime.Add(6 * time.Hour)
+	built := make(map[string]map[string][]EPGProgram, len(sourcesCopy))
+	var builtMu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 4)
+	for _, s := range sourcesCopy {
+		wg.Add(1)
+		go func(src EPGSourceItem) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			body, err := e.openCachedXMLTVFile(src)
+			if err != nil {
+				return
+			}
+			defer body.Close()
+			reader, closeGz := openXMLTVReader(body)
+			defer closeGz()
+			pMap := make(map[string][]EPGProgram)
+			cMap := make(map[string]EPGChannel)
+			idxMap := make(map[string]string)
+			_, _, _, _ = parseXMLTVStream(reader, winStart, winEnd, src.Name, src.URL, nil, pMap, cMap, idxMap)
+			for cid, progs := range pMap {
+				for i := range progs {
+					progs[i].Description = ""
+				}
+				if len(progs) > 1 {
+					sort.Slice(progs, func(i, j int) bool {
+						return progs[i].Start.Before(progs[j].Start)
+					})
+				}
+				pMap[cid] = progs
+			}
+			if len(pMap) > 0 {
+				builtMu.Lock()
+				built[src.ID] = pMap
+				builtMu.Unlock()
+			}
+		}(s)
+	}
+	wg.Wait()
+
+	e.mu.Lock()
+	if e.programsPruned && len(built) > 0 {
+		e.previewPrograms = built
+		e.previewWindowStart = winStart
+		e.previewWindowEnd = winEnd
+		e.previewBuiltAt = time.Now()
+		e.optionsCache = nil
+	}
+	e.mu.Unlock()
 }
 
 func openXMLTVReader(r io.Reader) (io.Reader, func()) {

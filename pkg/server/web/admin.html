@@ -9407,38 +9407,47 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         }
     }
 
+    function buildUniqueCatalogFromOptions(options) {
+        const seen = new Set();
+        const unique = [];
+        for (const ch of (options || [])) {
+            if (!ch || !ch.id || seen.has(ch.id)) continue;
+            seen.add(ch.id);
+            unique.push({ id: ch.id, display_names: ch.display_names || [], icon: ch.icon || '' });
+        }
+        return unique;
+    }
+
     async function loadEPGMatchReview() {
         const status = el('epgMatchReviewStatus');
         const button = el('btnLoadEPGMatchReview');
         if (button) button.disabled = true;
         if (status) status.textContent = 'Loading provider channels and XMLTV catalogue…';
         try {
-            const [catalogRes, mappingsRes, optionsRes] = await Promise.all([
-                fetch('/admin/api/epg-channels'), fetch('/admin/api/epg-mappings'), fetch('/admin/api/epg-channel-options')
+            if (!state.users || !state.users.length) {
+                loadUsers().catch(() => {});
+            }
+            const [mappingsRes, optionsRes, streamsRes] = await Promise.all([
+                fetch('/admin/api/epg-mappings'),
+                fetch('/admin/api/epg-channel-options'),
+                fetch('/admin/api/epg-live-streams')
             ]);
-            if (!catalogRes.ok || !mappingsRes.ok || !optionsRes.ok) throw new Error('Could not load the XMLTV catalogue or saved matches');
-            const catalogData = await parseEPGJSONResponse(catalogRes, 'XMLTV catalogue');
-            const mappingsData = await parseEPGJSONResponse(mappingsRes, 'EPG mappings');
-            const optionsData = await parseEPGJSONResponse(optionsRes, 'XMLTV options');
-            state.epgCatalog = catalogData.channels || [];
+            if (!mappingsRes.ok || !optionsRes.ok) throw new Error('Could not load the XMLTV catalogue or saved matches');
+            if (!streamsRes.ok) {
+                const errText = await streamsRes.text().catch(() => '');
+                throw new Error(`Could not load live IPTV channels (HTTP ${streamsRes.status}${errText ? `: ${errText}` : ''})`);
+            }
+            const [mappingsData, optionsData, streamsData] = await Promise.all([
+                parseEPGJSONResponse(mappingsRes, 'EPG mappings'),
+                parseEPGJSONResponse(optionsRes, 'XMLTV options'),
+                parseEPGJSONResponse(streamsRes, 'Live IPTV channels')
+            ]);
             state.epgCustomMappings = mappingsData.mappings || {};
             state.epgCustomMappingSources = mappingsData.sources || {};
             state.epgCustomMappingUpdated = mappingsData.updated || {};
             state.epgCustomOffsets = mappingsData.offsets || {};
             state.epgSourceOptions = optionsData.channels || [];
-
-            if (!state.users || !state.users.length) {
-                await loadUsers();
-            }
-            const user = (state.users || []).find(item => item.enabled !== false) || (state.users || [])[0] || {};
-            const username = user.username || 'admin';
-            const password = user.password || '';
-            const streamsRes = await fetch(`/player_api.php?username=${encodeURIComponent(username)}&password=${encodeURIComponent(password)}&action=get_live_streams`);
-            if (!streamsRes.ok) {
-                const errText = await streamsRes.text().catch(() => '');
-                throw new Error(`Could not load live IPTV channels (HTTP ${streamsRes.status}${errText ? `: ${errText}` : ''})`);
-            }
-            const streamsData = await parseEPGJSONResponse(streamsRes, 'Live IPTV channels');
+            state.epgCatalog = buildUniqueCatalogFromOptions(state.epgSourceOptions);
             state.epgLiveStreams = Array.isArray(streamsData) ? streamsData : [];
             if (state.epgSourceOptions.length && !state.epgCompareSelectedChannel) state.epgCompareSelectedChannel = state.epgSourceOptions[0];
             renderEPGMatchReview();
@@ -9469,12 +9478,11 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
                     if (attempts > 60) { clearInterval(epgReviewIndexPoller); epgReviewIndexPoller = null; }
                     return;
                 }
-                const [catalogResponse, optionsResponse] = await Promise.all([fetch('/admin/api/epg-channels'), fetch('/admin/api/epg-channel-options')]);
-                if (!catalogResponse.ok || !optionsResponse.ok) throw new Error('XMLTV index is not ready');
-                const catalogData = await catalogResponse.json();
+                const optionsResponse = await fetch('/admin/api/epg-channel-options');
+                if (!optionsResponse.ok) throw new Error('XMLTV index is not ready');
                 const optionsData = await optionsResponse.json();
-                state.epgCatalog = catalogData.channels || [];
                 state.epgSourceOptions = optionsData.channels || [];
+                state.epgCatalog = buildUniqueCatalogFromOptions(state.epgSourceOptions);
                 if (!state.epgCompareSelectedChannel && state.epgSourceOptions.length) state.epgCompareSelectedChannel = state.epgSourceOptions[0];
                 if (state.epgSourceOptions.length) {
                     renderEPGMatchReview();
@@ -9772,7 +9780,11 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         el('epgMappingTableBody').innerHTML = `<tr><td colspan="4" style="text-align:center; padding:2rem; color:var(--text-secondary);"><span class="spinner"></span> Loading live channels &amp; EPG catalog...</td></tr>`;
 
         try {
-            const catRes = await fetch('/admin/api/epg-channels');
+            const [catRes, mapRes, stRes] = await Promise.all([
+                fetch('/admin/api/epg-channels'),
+                fetch('/admin/api/epg-mappings'),
+                fetch('/admin/api/epg-live-streams')
+            ]);
             if (catRes.ok) {
                 const catData = await catRes.json();
                 state.epgCatalog = catData.channels || [];
@@ -9784,17 +9796,11 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
                     }).join('');
                 }
             }
-
-            const mapRes = await fetch('/admin/api/epg-mappings');
             if (mapRes.ok) {
                 const mapData = await mapRes.json();
                 state.epgCustomMappings = mapData.mappings || {};
                 state.epgCustomMappingSources = mapData.sources || {};
             }
-
-            const defaultUser = (state.users && state.users.length > 0) ? state.users[0].username : 'admin';
-            const defaultPass = (state.users && state.users.length > 0) ? state.users[0].password : '';
-            const stRes = await fetch(`/player_api.php?username=${encodeURIComponent(defaultUser)}&password=${encodeURIComponent(defaultPass)}&action=get_live_streams`);
             if (stRes.ok) {
                 const stData = await stRes.json();
                 if (Array.isArray(stData)) state.epgLiveStreams = stData;

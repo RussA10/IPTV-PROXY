@@ -62,6 +62,7 @@ func (c *Config) getAdminCredentials() AdminCredentials {
 
 func (c *Config) adminRoutes(r *gin.RouterGroup) {
 	admin := r.Group("/admin")
+	admin.Use(gzipMiddleware())
 	admin.Use(func(ctx *gin.Context) {
 		user, pass, hasAuth := ctx.Request.BasicAuth()
 		if !hasAuth {
@@ -122,6 +123,7 @@ func (c *Config) adminRoutes(r *gin.RouterGroup) {
 	admin.POST("/api/epg-sources/:id/refresh", c.adminRefreshEPGSource)
 	admin.GET("/api/epg-channels", c.adminGetEPGChannels)
 	admin.GET("/api/epg-channel-options", c.adminGetEPGChannelOptions)
+	admin.GET("/api/epg-live-streams", c.adminGetEPGLiveStreams)
 	admin.GET("/api/epg-programme", c.adminGetEPGProgramme)
 	admin.GET("/api/epg-search-programmes", c.adminSearchEPGProgrammes)
 	admin.GET("/api/epg-mappings", c.adminGetEPGMappings)
@@ -1489,6 +1491,115 @@ func (c *Config) adminGetEPGChannelOptions(ctx *gin.Context) {
 	ctx.JSON(http.StatusOK, gin.H{"channels": c.epgEnricher.GetEPGChannelOptions(time.Now())})
 }
 
+type adminEPGLiveStream struct {
+	Num          interface{} `json:"num,omitempty"`
+	Name         string      `json:"name"`
+	StreamID     interface{} `json:"stream_id"`
+	StreamIcon   string      `json:"stream_icon,omitempty"`
+	EPGChannelID string      `json:"epg_channel_id,omitempty"`
+	CategoryID   string      `json:"category_id,omitempty"`
+}
+
+func slimLiveStreamsFromPayload(raw []byte) ([]byte, bool) {
+	var list []map[string]interface{}
+	if err := unmarshalJSONUseNumber(raw, &list); err != nil {
+		return nil, false
+	}
+	slim := make([]adminEPGLiveStream, 0, len(list))
+	for _, item := range list {
+		name := ""
+		if n, ok := item["name"]; ok && n != nil {
+			name = fmt.Sprint(n)
+		}
+		epgID := ""
+		if ep, ok := item["epg_channel_id"]; ok && ep != nil {
+			epgID = fmt.Sprint(ep)
+		}
+		slim = append(slim, adminEPGLiveStream{
+			Num:          item["num"],
+			Name:         name,
+			StreamID:     item["stream_id"],
+			StreamIcon:   extractItemIcon(item),
+			EPGChannelID: epgID,
+			CategoryID:   jsonScalarToString(item["category_id"]),
+		})
+	}
+	out, err := json.Marshal(slim)
+	if err != nil {
+		return nil, false
+	}
+	return out, true
+}
+
+func (c *Config) adminGetEPGLiveStreams(ctx *gin.Context) {
+	const slimCacheKey = "admin_epg_live_streams"
+	q := url.Values{}
+	fullCacheKey, cacheable := c.metadataCacheKey("get_live_streams", q)
+
+	if cacheable {
+		if entry, ok, isExpired := c.metadataCache.Get(slimCacheKey); ok && len(entry.payload) > 0 {
+			ctx.Data(http.StatusOK, "application/json", entry.payload)
+			if isExpired && fullCacheKey != "" {
+				go c.revalidatePlayerAPI("get_live_streams", q, fullCacheKey)
+			}
+			return
+		}
+		if entry, ok, isExpired := c.metadataCache.Get(fullCacheKey); ok && len(entry.payload) > 0 {
+			if slimBytes, okSlim := slimLiveStreamsFromPayload(entry.payload); okSlim {
+				c.metadataCache.Set(slimCacheKey, slimBytes, "application/json")
+				ctx.Data(http.StatusOK, "application/json", slimBytes)
+			} else {
+				ctx.Data(http.StatusOK, entry.contentType, entry.payload)
+			}
+			if isExpired {
+				go c.revalidatePlayerAPI("get_live_streams", q, fullCacheKey)
+			}
+			return
+		}
+		if c.metadataInFlight != nil {
+			waited, done := c.metadataInFlight.Start(fullCacheKey)
+			if waited {
+				if entry, ok, _ := c.metadataCache.Get(fullCacheKey); ok && len(entry.payload) > 0 {
+					if slimBytes, okSlim := slimLiveStreamsFromPayload(entry.payload); okSlim {
+						c.metadataCache.Set(slimCacheKey, slimBytes, "application/json")
+						ctx.Data(http.StatusOK, "application/json", slimBytes)
+						return
+					}
+					ctx.Data(http.StatusOK, entry.contentType, entry.payload)
+					return
+				}
+			} else {
+				defer done()
+			}
+		}
+	}
+
+	resp, httpcode, err := c.executePlayerAPI("get_live_streams", q)
+	if err != nil {
+		if httpcode < 400 {
+			httpcode = http.StatusBadGateway
+		}
+		ctx.JSON(httpcode, gin.H{"error": err.Error()})
+		return
+	}
+	fullBytes, err := json.Marshal(resp)
+	if err != nil {
+		ctx.AbortWithError(http.StatusInternalServerError, err)
+		return
+	}
+	if cacheable {
+		c.metadataCache.Set(fullCacheKey, fullBytes, "application/json")
+	}
+	if slimBytes, okSlim := slimLiveStreamsFromPayload(fullBytes); okSlim {
+		if cacheable {
+			c.metadataCache.Set(slimCacheKey, slimBytes, "application/json")
+		}
+		ctx.Data(http.StatusOK, "application/json", slimBytes)
+		return
+	}
+	ctx.Data(http.StatusOK, "application/json", fullBytes)
+}
+
 func (c *Config) adminGetEPGProgramme(ctx *gin.Context) {
 	if c.epgEnricher == nil {
 		ctx.JSON(http.StatusOK, gin.H{"current": nil, "next": nil})
@@ -1511,6 +1622,7 @@ func (c *Config) adminGetEPGProgramme(ctx *gin.Context) {
 		windowStart = time.Unix(parsed, 0)
 	}
 	windowEnd := windowStart.Add(time.Duration(windowHours) * time.Hour)
+	c.epgEnricher.EnsureWindowLoaded(windowStart)
 	programmes := c.epgEnricher.LookupProgrammesFromSource(channelName, epgID, sourceID)
 	if len(programmes) == 0 && sourceID != "" {
 		programmes = c.epgEnricher.LookupProgrammes(channelName, epgID)
