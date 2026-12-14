@@ -208,6 +208,10 @@ type EPGEnricher struct {
 
 	isRefreshing          bool
 	programsPruned        bool
+	searchWindowStart     time.Time
+	searchWindowEnd       time.Time
+	searchWindowBuiltAt   time.Time
+	searchWindowPrograms  map[string]map[string][]EPGProgram
 	activeTargetsProvider func() []StreamRoutingTarget
 	onUpdate              func()
 }
@@ -392,8 +396,6 @@ func (e *EPGEnricher) SaveCustomMappings(mappings map[string]string) {
 	if updateFn != nil {
 		updateFn()
 	}
-
-	go e.ensureMappedProgramsLoaded(mappings)
 }
 
 func (e *EPGEnricher) loadCustomMappingUpdated() {
@@ -949,6 +951,7 @@ func (e *EPGEnricher) refreshSources(force bool, onlyID string) {
 	defer func() {
 		e.mu.Lock()
 		e.isRefreshing = false
+		e.searchWindowPrograms = nil
 		updateFn := e.onUpdate
 		e.mu.Unlock()
 
@@ -1627,7 +1630,19 @@ func parseXMLTVStream(
 	cMap map[string]EPGChannel,
 	indexMap map[string]string,
 ) (int, int, int, error) {
-	return parseXMLTVStreamWithProgress(r, winStart, winEnd, sourceName, sourceURL, skipChannels, pMap, cMap, indexMap, nil)
+	return parseXMLTVStreamFiltered(r, winStart, winEnd, sourceName, sourceURL, skipChannels, nil, pMap, cMap, indexMap, nil)
+}
+
+func parseXMLTVStreamForChannels(
+	r io.Reader,
+	winStart, winEnd time.Time,
+	sourceName, sourceURL string,
+	onlyChannels map[string]bool,
+	pMap map[string][]EPGProgram,
+	cMap map[string]EPGChannel,
+	indexMap map[string]string,
+) (int, int, int, error) {
+	return parseXMLTVStreamFiltered(r, winStart, winEnd, sourceName, sourceURL, nil, onlyChannels, pMap, cMap, indexMap, nil)
 }
 
 func parseXMLTVStreamWithProgress(
@@ -1635,6 +1650,20 @@ func parseXMLTVStreamWithProgress(
 	winStart, winEnd time.Time,
 	sourceName, sourceURL string,
 	skipChannels map[string]bool,
+	pMap map[string][]EPGProgram,
+	cMap map[string]EPGChannel,
+	indexMap map[string]string,
+	onProgress func(channels, programs int),
+) (int, int, int, error) {
+	return parseXMLTVStreamFiltered(r, winStart, winEnd, sourceName, sourceURL, skipChannels, nil, pMap, cMap, indexMap, onProgress)
+}
+
+func parseXMLTVStreamFiltered(
+	r io.Reader,
+	winStart, winEnd time.Time,
+	sourceName, sourceURL string,
+	skipChannels map[string]bool,
+	onlyChannels map[string]bool,
 	pMap map[string][]EPGProgram,
 	cMap map[string]EPGChannel,
 	indexMap map[string]string,
@@ -1671,7 +1700,7 @@ func parseXMLTVStreamWithProgress(
 						break
 					}
 				}
-				if curChanID == "" || skipChannels[curChanID] {
+				if curChanID == "" || skipChannels[curChanID] || (onlyChannels != nil && !onlyChannels[curChanID]) {
 					if curChanID != "" {
 						skippedCh++
 					}
@@ -1706,7 +1735,7 @@ func parseXMLTVStreamWithProgress(
 						stopAttr = attr.Value
 					}
 				}
-				if chanAttr == "" || skipChannels[chanAttr] {
+				if chanAttr == "" || skipChannels[chanAttr] || (onlyChannels != nil && !onlyChannels[chanAttr]) {
 					if err := decoder.Skip(); err != nil {
 						return cCount, pCount, skippedCh, err
 					}
@@ -2604,18 +2633,55 @@ func (e *EPGEnricher) PruneUnusedPrograms() {
 	log.Printf("[iptv-proxy] Pruned unused EPG schedules: kept %d active channel schedules, dropped %d unused", kept, dropped)
 }
 
-func (e *EPGEnricher) ensureMappedProgramsLoaded(mappings map[string]string) {
-	if e == nil || len(mappings) == 0 {
+func openXMLTVReader(r io.Reader) (io.Reader, func()) {
+	bufHeader := make([]byte, 2)
+	nRead, _ := io.ReadFull(r, bufHeader)
+	if nRead == 2 && bufHeader[0] == 0x1f && bufHeader[1] == 0x8b {
+		combined := io.MultiReader(bytes.NewReader(bufHeader), r)
+		if gz, err := gzip.NewReader(combined); err == nil {
+			return gz, func() { _ = gz.Close() }
+		}
+		return combined, func() {}
+	}
+	if nRead > 0 {
+		return io.MultiReader(bytes.NewReader(bufHeader[:nRead]), r), func() {}
+	}
+	return r, func() {}
+}
+
+func (e *EPGEnricher) openCachedXMLTVFile(source EPGSourceItem) (io.ReadCloser, error) {
+	path := e.cacheFilePath(source.ID)
+	if f, err := os.Open(path); err == nil {
+		return f, nil
+	}
+	body, _, err := e.cachedEPGStream(source, false)
+	return body, err
+}
+
+// EnsureMappedProgramsLoaded ensures all custom-mapped XMLTV channels have their
+// programme schedules loaded in memory (including when unused schedules were pruned).
+func (e *EPGEnricher) EnsureMappedProgramsLoaded() {
+	if e == nil {
 		return
 	}
 	e.mu.RLock()
-	if !e.programsPruned {
+	if !e.programsPruned || len(e.customMappings) == 0 {
 		e.mu.RUnlock()
 		return
 	}
 	missing := make(map[string]bool)
-	for _, targetID := range mappings {
+	missingWithoutSource := make(map[string]bool)
+	missingSourceIDs := make(map[string]bool)
+	for key, targetID := range e.customMappings {
 		if targetID == "" {
+			continue
+		}
+		preferredSrc := e.customMappingSources[key]
+		if preferredSrc != "" {
+			if len(e.sourcePrograms[preferredSrc][targetID]) == 0 {
+				missing[targetID] = true
+				missingSourceIDs[preferredSrc] = true
+			}
 			continue
 		}
 		if len(e.programsMap[targetID]) > 0 {
@@ -2630,6 +2696,7 @@ func (e *EPGEnricher) ensureMappedProgramsLoaded(mappings map[string]string) {
 		}
 		if !foundInGroup {
 			missing[targetID] = true
+			missingWithoutSource[targetID] = true
 		}
 	}
 	if len(missing) == 0 {
@@ -2643,8 +2710,15 @@ func (e *EPGEnricher) ensureMappedProgramsLoaded(mappings map[string]string) {
 		if !s.Enabled {
 			continue
 		}
+		if missingSourceIDs[s.ID] {
+			candidateSources = append(candidateSources, s)
+			continue
+		}
+		if len(missingWithoutSource) == 0 {
+			continue
+		}
 		for _, ch := range e.sourceChannels[s.ID] {
-			if missing[ch.ID] {
+			if missingWithoutSource[ch.ID] {
 				candidateSources = append(candidateSources, s)
 				break
 			}
@@ -2661,14 +2735,16 @@ func (e *EPGEnricher) ensureMappedProgramsLoaded(mappings map[string]string) {
 	windowEnd := now.Add(36 * time.Hour)
 
 	for _, s := range candidateSources {
-		body, _, err := e.cachedEPGStream(s, false)
+		body, err := e.openCachedXMLTVFile(s)
 		if err != nil {
 			continue
 		}
+		reader, closeGz := openXMLTVReader(body)
 		pMap := make(map[string][]EPGProgram)
 		cMap := make(map[string]EPGChannel)
 		idxMap := make(map[string]string)
-		_, _, _, _ = parseXMLTVStream(body, windowStart, windowEnd, s.Name, s.URL, nil, pMap, cMap, idxMap)
+		_, _, _, _ = parseXMLTVStreamForChannels(reader, windowStart, windowEnd, s.Name, s.URL, missing, pMap, cMap, idxMap)
+		closeGz()
 		body.Close()
 
 		catGroup := epgSourceCategoryGroup(s)
@@ -2696,4 +2772,218 @@ func (e *EPGEnricher) ensureMappedProgramsLoaded(mappings map[string]string) {
 		}
 		e.mu.Unlock()
 	}
+}
+
+// EPGSearchResult represents an XMLTV channel whose schedule matches a programme search query.
+type EPGSearchResult struct {
+	ID           string            `json:"id"`
+	DisplayNames []string          `json:"display_names,omitempty"`
+	Icon         string            `json:"icon,omitempty"`
+	SourceID     string            `json:"source_id"`
+	SourceName   string            `json:"source_name"`
+	SourceURL    string            `json:"source_url"`
+	Region       string            `json:"region"`
+	Matches      []EPGProgramBrief `json:"matches"`
+}
+
+func tokenizeSearchQuery(query string) []string {
+	raw := strings.Fields(strings.ToLower(strings.TrimSpace(query)))
+	out := make([]string, 0, len(raw))
+	for _, tok := range raw {
+		tok = strings.Trim(tok, ",.;:!?\"'()[]{}")
+		if tok != "" {
+			out = append(out, tok)
+		}
+	}
+	return out
+}
+
+func matchesAllTokens(haystack string, tokens []string) bool {
+	if len(tokens) == 0 {
+		return false
+	}
+	lower := strings.ToLower(haystack)
+	for _, tok := range tokens {
+		if !strings.Contains(lower, tok) {
+			return false
+		}
+	}
+	return true
+}
+
+// SearchProgrammes searches XMLTV programmes overlapping [winStart, winEnd] across all enabled sources
+// where all query tokens appear in the programme title or description.
+func (e *EPGEnricher) SearchProgrammes(query string, winStart, winEnd time.Time) []EPGSearchResult {
+	if e == nil {
+		return nil
+	}
+	tokens := tokenizeSearchQuery(query)
+	if len(tokens) == 0 {
+		return nil
+	}
+	phrase := strings.ToLower(strings.TrimSpace(query))
+
+	e.mu.RLock()
+	pruned := e.programsPruned
+	useWindowCache := pruned && e.searchWindowPrograms != nil &&
+		e.searchWindowStart.Equal(winStart) && e.searchWindowEnd.Equal(winEnd) &&
+		time.Since(e.searchWindowBuiltAt) < 15*time.Minute
+	var sourcesCopy []EPGSourceItem
+	if pruned && !useWindowCache {
+		for _, s := range e.sources {
+			if s.Enabled {
+				sourcesCopy = append(sourcesCopy, s)
+			}
+		}
+	}
+	e.mu.RUnlock()
+
+	if pruned && !useWindowCache && len(sourcesCopy) > 0 {
+		built := make(map[string]map[string][]EPGProgram, len(sourcesCopy))
+		var builtMu sync.Mutex
+		var wg sync.WaitGroup
+		sem := make(chan struct{}, 4)
+		for _, s := range sourcesCopy {
+			wg.Add(1)
+			go func(src EPGSourceItem) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				body, err := e.openCachedXMLTVFile(src)
+				if err != nil {
+					return
+				}
+				defer body.Close()
+				reader, closeGz := openXMLTVReader(body)
+				defer closeGz()
+				pMap := make(map[string][]EPGProgram)
+				cMap := make(map[string]EPGChannel)
+				idxMap := make(map[string]string)
+				_, _, _, _ = parseXMLTVStream(reader, winStart, winEnd, src.Name, src.URL, nil, pMap, cMap, idxMap)
+				builtMu.Lock()
+				built[src.ID] = pMap
+				builtMu.Unlock()
+			}(s)
+		}
+		wg.Wait()
+
+		e.mu.Lock()
+		e.searchWindowPrograms = built
+		e.searchWindowStart = winStart
+		e.searchWindowEnd = winEnd
+		e.searchWindowBuiltAt = time.Now()
+		e.mu.Unlock()
+	}
+
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+
+	programSourceMap := e.sourcePrograms
+	if e.programsPruned && e.searchWindowPrograms != nil {
+		programSourceMap = e.searchWindowPrograms
+	}
+
+	sourceByID := make(map[string]EPGSourceItem, len(e.sources))
+	for _, item := range e.sources {
+		sourceByID[item.ID] = item
+	}
+
+	type scoredResult struct {
+		result     EPGSearchResult
+		exactMatch bool
+	}
+	var results []scoredResult
+
+	for sourceID, channels := range e.sourceChannels {
+		srcPrograms := programSourceMap[sourceID]
+		if len(srcPrograms) == 0 {
+			continue
+		}
+		src := sourceByID[sourceID]
+		if !src.Enabled {
+			continue
+		}
+		region := epgSourceRegion(src)
+		srcIndexes := e.sourceIndexes[sourceID]
+
+		for _, ch := range channels {
+			progs := srcPrograms[ch.ID]
+			if len(progs) == 0 && srcIndexes != nil {
+				if canonID := srcIndexes[strings.ToLower(ch.ID)]; canonID != "" {
+					progs = srcPrograms[canonID]
+				}
+			}
+			if len(progs) == 0 {
+				continue
+			}
+			var matched []EPGProgramBrief
+			exact := false
+			for i := range progs {
+				p := progs[i]
+				if !p.End.After(winStart) || !p.Start.Before(winEnd) {
+					continue
+				}
+				combined := p.Title
+				if p.Description != "" {
+					combined += " " + p.Description
+				}
+				if !matchesAllTokens(combined, tokens) {
+					continue
+				}
+				if strings.Contains(strings.ToLower(combined), phrase) {
+					exact = true
+				}
+				matched = append(matched, EPGProgramBrief{
+					Title: p.Title,
+					Start: p.Start,
+					End:   p.End,
+				})
+			}
+			if len(matched) > 0 {
+				sort.Slice(matched, func(i, j int) bool {
+					return matched[i].Start.Before(matched[j].Start)
+				})
+				results = append(results, scoredResult{
+					result: EPGSearchResult{
+						ID:           ch.ID,
+						DisplayNames: ch.DisplayNames,
+						Icon:         ch.Icon,
+						SourceID:     sourceID,
+						SourceName:   src.Name,
+						SourceURL:    src.URL,
+						Region:       region,
+						Matches:      matched,
+					},
+					exactMatch: exact,
+				})
+			}
+		}
+	}
+
+	sort.Slice(results, func(i, j int) bool {
+		if results[i].exactMatch != results[j].exactMatch {
+			return results[i].exactMatch
+		}
+		if len(results[i].result.Matches) != len(results[j].result.Matches) {
+			return len(results[i].result.Matches) > len(results[j].result.Matches)
+		}
+		nameI := results[i].result.ID
+		if len(results[i].result.DisplayNames) > 0 {
+			nameI = results[i].result.DisplayNames[0]
+		}
+		nameJ := results[j].result.ID
+		if len(results[j].result.DisplayNames) > 0 {
+			nameJ = results[j].result.DisplayNames[0]
+		}
+		return strings.ToLower(nameI) < strings.ToLower(nameJ)
+	})
+
+	if len(results) > 100 {
+		results = results[:100]
+	}
+	out := make([]EPGSearchResult, len(results))
+	for i := range results {
+		out[i] = results[i].result
+	}
+	return out
 }

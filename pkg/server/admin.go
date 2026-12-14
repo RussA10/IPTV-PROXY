@@ -123,6 +123,7 @@ func (c *Config) adminRoutes(r *gin.RouterGroup) {
 	admin.GET("/api/epg-channels", c.adminGetEPGChannels)
 	admin.GET("/api/epg-channel-options", c.adminGetEPGChannelOptions)
 	admin.GET("/api/epg-programme", c.adminGetEPGProgramme)
+	admin.GET("/api/epg-search-programmes", c.adminSearchEPGProgrammes)
 	admin.GET("/api/epg-mappings", c.adminGetEPGMappings)
 	admin.POST("/api/epg-mappings", c.adminSaveEPGMappings)
 	admin.POST("/api/epg-offset", c.adminSetEPGOffset)
@@ -1537,6 +1538,37 @@ func (c *Config) adminGetEPGProgramme(ctx *gin.Context) {
 	ctx.JSON(http.StatusOK, gin.H{"current": current, "next": next, "programmes": windowed, "from": windowStart, "to": windowEnd, "hours": windowHours, "offset_minutes": offsetMin})
 }
 
+func (c *Config) adminSearchEPGProgrammes(ctx *gin.Context) {
+	if c.epgEnricher == nil {
+		ctx.JSON(http.StatusOK, gin.H{"results": []EPGSearchResult{}})
+		return
+	}
+	query := strings.TrimSpace(ctx.Query("q"))
+	if query == "" {
+		ctx.JSON(http.StatusOK, gin.H{"results": []EPGSearchResult{}})
+		return
+	}
+	windowHours := 3
+	if parsed, err := strconv.Atoi(ctx.Query("hours")); err == nil && parsed > 0 && parsed <= 12 {
+		windowHours = parsed
+	}
+	windowStart := time.Now().Truncate(time.Hour)
+	if parsed, err := strconv.ParseInt(ctx.Query("from"), 10, 64); err == nil && parsed > 0 {
+		windowStart = time.Unix(parsed, 0)
+	}
+	windowEnd := windowStart.Add(time.Duration(windowHours) * time.Hour)
+	results := c.epgEnricher.SearchProgrammes(query, windowStart, windowEnd)
+	if results == nil {
+		results = []EPGSearchResult{}
+	}
+	ctx.JSON(http.StatusOK, gin.H{
+		"results": results,
+		"from":    windowStart,
+		"to":      windowEnd,
+		"hours":   windowHours,
+	})
+}
+
 func (c *Config) adminGetEPGMappings(ctx *gin.Context) {
 	if c.epgEnricher == nil {
 		ctx.JSON(http.StatusOK, gin.H{"mappings": map[string]string{}, "sources": map[string]string{}, "updated": map[string]time.Time{}, "offsets": map[string]int{}})
@@ -1567,6 +1599,7 @@ func (c *Config) adminSaveEPGMappings(ctx *gin.Context) {
 	if payload.Sources != nil {
 		c.epgEnricher.SaveCustomMappingSources(payload.Sources)
 	}
+	c.epgEnricher.EnsureMappedProgramsLoaded()
 	c.InvalidateEPGCaches()
 	ctx.JSON(http.StatusOK, gin.H{
 		"status":   "success",
