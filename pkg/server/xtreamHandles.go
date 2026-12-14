@@ -1025,6 +1025,7 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 									list = append(list, musicList...)
 								}
 							}
+							c.MarkFullLiveCatalogLoaded()
 							resp = list
 						}
 					}
@@ -1110,14 +1111,17 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 					}
 				}
 				c.RegisterStreamTargetsBatch(batchTargets)
-				if streamType == "live" && c.ProxyConfig.Filters.IsAllowed("live", VirtualMusicCategoryName) {
-					musicList, musicTargets := c.buildVirtualMusicLiveStreams(enabled)
-					if len(musicTargets) > 0 {
-						c.RegisterStreamTargetsBatch(musicTargets)
+				if streamType == "live" {
+					if c.ProxyConfig.Filters.IsAllowed("live", VirtualMusicCategoryName) {
+						musicList, musicTargets := c.buildVirtualMusicLiveStreams(enabled)
+						if len(musicTargets) > 0 {
+							c.RegisterStreamTargetsBatch(musicTargets)
+						}
+						if len(musicList) > 0 {
+							aggregated = append(aggregated, musicList...)
+						}
 					}
-					if len(musicList) > 0 {
-						aggregated = append(aggregated, musicList...)
-					}
+					c.MarkFullLiveCatalogLoaded()
 				}
 				resp = aggregated
 			}
