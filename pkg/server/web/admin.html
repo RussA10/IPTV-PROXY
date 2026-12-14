@@ -1339,10 +1339,13 @@
         .epg-tv-program-info p { color: var(--text-secondary); margin: 8px 0 0; white-space: pre-line; overflow-wrap: anywhere; }
         .epg-tv-program-meta { font-size: var(--text-xs); color: var(--text-secondary); }
         .epg-tv-guide-timebar { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: 10px; align-items: center; padding: 9px 12px; background: var(--bg-inset); color: var(--text-secondary); font-size: var(--text-xs); }
-        .epg-tv-timebar-info { display: grid; gap: 4px; min-width: 0; }
+        .epg-tv-timebar-info { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; min-width: 0; }
         .epg-tv-timebar-info strong { color: var(--text-primary); }
         .epg-tv-timebar-info span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        .epg-tv-time-scale { position: relative; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); min-width: 0; height: 28px; align-items: end; }
+        .epg-tv-timebar-nav { display: inline-flex; align-items: center; gap: 4px; }
+        .epg-tv-timebar-nav button { padding: 2px 7px; font-size: 11px; line-height: 1.4; border-radius: var(--radius-xs); border: 1px solid var(--border-divider); background: var(--bg-card); color: var(--text-primary); cursor: pointer; }
+        .epg-tv-timebar-nav button:hover { border-color: var(--color-primary); }
+        .epg-tv-time-scale { position: relative; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); min-width: 0; height: 28px; align-items: end; }
         .epg-tv-time-tick { height: 100%; display: flex; align-items: end; padding: 0 3px 3px; border-left: 1px solid var(--border-divider); white-space: nowrap; overflow: hidden; font-variant-numeric: tabular-nums; }
         .epg-tv-time-tick:last-of-type { border-right: 1px solid var(--border-divider); }
         .epg-tv-now-marker { position: absolute; z-index: 2; top: 0; bottom: 0; border-left: 2px solid var(--color-primary); pointer-events: none; }
@@ -3324,8 +3327,15 @@
                             <div class="epg-tv-program-info" id="epgGuideProgramInfo"><span class="help-text">Live preview is muted so it can start automatically.</span><h4>Select a channel</h4><p>The current programme title and description will appear here.</p></div>
                         </div>
                         <div class="epg-tv-guide-timebar">
-                            <div class="epg-tv-timebar-info"><strong id="epgGuideDateTime">Current local time</strong><span id="epgGuideSectionLabel">Select a country and section</span></div>
-                            <div id="epgGuideTimeScale" class="epg-tv-time-scale" aria-label="Three-hour programme timeline"></div>
+                            <div class="epg-tv-timebar-info">
+                                <div style="display:grid;gap:2px;min-width:0;"><strong id="epgGuideDateTime">Current local time</strong><span id="epgGuideSectionLabel">Select a country and section</span></div>
+                                <div class="epg-tv-timebar-nav">
+                                    <button type="button" onclick="shiftEPGGuideWindow(-3)" title="Previous 3 hours">&lsaquo; 3h</button>
+                                    <button type="button" onclick="resetEPGGuideWindow()" title="Jump to current time">Now</button>
+                                    <button type="button" onclick="shiftEPGGuideWindow(3)" title="Next 3 hours">3h &rsaquo;</button>
+                                </div>
+                            </div>
+                            <div id="epgGuideTimeScale" class="epg-tv-time-scale" aria-label="Six-hour programme timeline"></div>
                         </div>
                         <div id="epgGuideChannelRows" class="epg-tv-channel-list"><div class="epg-tv-empty">Loading provider channels…</div></div>
                     </div>
@@ -9033,32 +9043,49 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         }
     }
 
+    const EPG_GUIDE_HOURS = 6;
+
     function getEPGGuideWindowStart(timestamp = Date.now()) {
         const date = new Date(timestamp);
         date.setMinutes(0, 0, 0);
         return date.getTime();
     }
 
+    function shiftEPGGuideWindow(deltaHours) {
+        const base = state.epgGuideWindowStart || getEPGGuideWindowStart();
+        state.epgGuideWindowStart = base + deltaHours * 60 * 60 * 1000;
+        state.epgGuideWindowPinned = true;
+        renderEPGProviderTVGuide();
+    }
+
+    function resetEPGGuideWindow() {
+        state.epgGuideWindowStart = getEPGGuideWindowStart();
+        state.epgGuideWindowPinned = false;
+        renderEPGProviderTVGuide();
+    }
+
     function renderEPGGuideTimeScale() {
         const scale = el('epgGuideTimeScale');
         if (!scale) return;
         if (!state.epgGuideWindowStart) state.epgGuideWindowStart = getEPGGuideWindowStart();
-        const windowMs = 3 * 60 * 60 * 1000;
+        const windowMs = EPG_GUIDE_HOURS * 60 * 60 * 1000;
         const now = Date.now();
-        const nowPct = Math.max(0, Math.min(100, ((now - state.epgGuideWindowStart) / windowMs) * 100));
-        const ticks = Array.from({length:7}, (_, index) => {
-            const time = new Date(state.epgGuideWindowStart + index * 30 * 60 * 1000).toISOString();
+        const nowPct = ((now - state.epgGuideWindowStart) / windowMs) * 100;
+        const showNow = nowPct >= 0 && nowPct <= 100;
+        const ticks = Array.from({length: EPG_GUIDE_HOURS}, (_, index) => {
+            const time = new Date(state.epgGuideWindowStart + index * 60 * 60 * 1000).toISOString();
             return `<span class="epg-tv-time-tick">${formatEPGTime(time)}</span>`;
         }).join('');
-        scale.innerHTML = `${ticks}<div class="epg-tv-now-marker" style="left:${nowPct}%"><span>NOW ${formatEPGTime(new Date(now).toISOString())}</span></div>`;
+        scale.innerHTML = `${ticks}${showNow ? `<div class="epg-tv-now-marker" style="left:${nowPct}%"><span>NOW ${formatEPGTime(new Date(now).toISOString())}</span></div>` : ''}`;
     }
 
     function renderEPGGuideTimeline(schedule) {
         if (!state.epgGuideWindowStart) state.epgGuideWindowStart = getEPGGuideWindowStart();
         const windowStart = state.epgGuideWindowStart;
-        const windowEnd = windowStart + 3 * 60 * 60 * 1000;
+        const windowEnd = windowStart + EPG_GUIDE_HOURS * 60 * 60 * 1000;
         const now = Date.now();
-        const nowPct = Math.max(0, Math.min(100, ((now - windowStart) / (windowEnd - windowStart)) * 100));
+        const rawNowPct = ((now - windowStart) / (windowEnd - windowStart)) * 100;
+        const nowMarkerHtml = (rawNowPct >= 0 && rawNowPct <= 100) ? `<div class="epg-tv-row-now-marker" style="left:${rawNowPct}%"></div>` : '';
         const programmes = (schedule || []).filter(program => {
             const start = new Date(program.start).getTime(), end = new Date(program.end).getTime();
             return Number.isFinite(start) && Number.isFinite(end) && end > windowStart && start < windowEnd;
@@ -9066,8 +9093,8 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         if (!programmes.length) {
             const loading = !!schedule?._updating || !schedule?._loadedAt;
             const title = loading ? 'UPDATING XMLTV GUIDE…' : 'NO XMLTV INFORMATION';
-            const subtitle = loading ? 'Loading current and upcoming programmes' : 'No programme found in this 3-hour window';
-            return `<div class="epg-tv-timeline"><div class="epg-tv-program-block epg-tv-program-empty ${loading ? 'loading-epg' : 'no-epg'}"><strong>${title}</strong><small>${subtitle}</small></div><div class="epg-tv-row-now-marker" style="left:${nowPct}%"></div></div>`;
+            const subtitle = loading ? 'Loading current and upcoming programmes' : `No programme found in this ${EPG_GUIDE_HOURS}-hour window`;
+            return `<div class="epg-tv-timeline"><div class="epg-tv-program-block epg-tv-program-empty ${loading ? 'loading-epg' : 'no-epg'}"><strong>${title}</strong><small>${subtitle}</small></div>${nowMarkerHtml}</div>`;
         }
         const blocks = programmes.map(program => {
             const start = new Date(program.start).getTime(), end = new Date(program.end).getTime();
@@ -9079,7 +9106,7 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
             const tooltip = `${program.title || 'NO INFORMATION'} · ${formatEPGTime(program.start)}–${formatEPGTime(program.end)}${program.source_url ? ` · ${program.source_url}` : ''}`;
             return `<div class="epg-tv-program-block ${isCurrent ? 'current' : ''}" style="left:${left}%;width:${width}%" title="${escapeHtml(tooltip)}"><strong>${escapeHtml(program.title || 'NO INFORMATION')}</strong><small>${formatEPGTime(program.start)}–${formatEPGTime(program.end)}</small>${sourceFile ? `<small class="epg-tv-source-file">${escapeHtml(sourceFile)}</small>` : ''}</div>`;
         }).join('');
-        return `<div class="epg-tv-timeline">${blocks}<div class="epg-tv-row-now-marker" style="left:${nowPct}%"></div></div>`;
+        return `<div class="epg-tv-timeline">${blocks}${nowMarkerHtml}</div>`;
     }
 
     function saveEPGGuideSelection() {
@@ -9107,7 +9134,7 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
     function epgGuideHasData(schedule) {
         if (!schedule || !schedule.length) return false;
         const windowStart = state.epgGuideWindowStart || getEPGGuideWindowStart();
-        const windowEnd = windowStart + 3 * 60 * 60 * 1000;
+        const windowEnd = windowStart + EPG_GUIDE_HOURS * 60 * 60 * 1000;
         return schedule.some(program => {
             const start = new Date(program.start).getTime(), end = new Date(program.end).getTime();
             return Number.isFinite(start) && Number.isFinite(end) && end > windowStart && start < windowEnd;
@@ -9211,7 +9238,7 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         const cacheKey = `${id}@${windowStart}`;
         if (state.epgGuideSchedulePromises[cacheKey]) return state.epgGuideSchedulePromises[cacheKey];
         const source = getEPGGuideSourceOption(stream);
-        const params = new URLSearchParams({ channel_name: String(stream.name || ''), stream_id: String(id || ''), from: String(Math.floor(windowStart / 1000)), hours: '3' });
+        const params = new URLSearchParams({ channel_name: String(stream.name || ''), stream_id: String(id || ''), from: String(Math.floor(windowStart / 1000)), hours: String(EPG_GUIDE_HOURS) });
         if (source.epgID) params.set('epg_id', source.epgID);
         if (source.sourceID) params.set('source_id', source.sourceID);
         const request = (async () => {
@@ -9375,7 +9402,7 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         if (dateTime && el('epgProviderTVGuide')) {
             dateTime.textContent = new Date().toLocaleString([], {weekday:'short', month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'});
             const currentWindow = getEPGGuideWindowStart();
-            if (state.epgGuideWindowStart && currentWindow !== state.epgGuideWindowStart) {
+            if (!state.epgGuideWindowPinned && state.epgGuideWindowStart && currentWindow !== state.epgGuideWindowStart) {
                 state.epgGuideWindowStart = currentWindow;
                 state.epgGuideSchedules = {};
                 renderEPGProviderTVGuide();

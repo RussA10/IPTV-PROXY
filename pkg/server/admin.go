@@ -1613,8 +1613,8 @@ func (c *Config) adminGetEPGProgramme(ctx *gin.Context) {
 		return
 	}
 	sourceID := strings.TrimSpace(ctx.Query("source_id"))
-	windowHours := 3
-	if parsed, err := strconv.Atoi(ctx.Query("hours")); err == nil && parsed > 0 && parsed < windowHours {
+	windowHours := 6
+	if parsed, err := strconv.Atoi(ctx.Query("hours")); err == nil && parsed > 0 && parsed <= 12 {
 		windowHours = parsed
 	}
 	windowStart := time.Now().Truncate(time.Hour)
@@ -1711,8 +1711,9 @@ func (c *Config) adminSaveEPGMappings(ctx *gin.Context) {
 	if payload.Sources != nil {
 		c.epgEnricher.SaveCustomMappingSources(payload.Sources)
 	}
-	c.epgEnricher.EnsureMappedProgramsLoaded()
-	c.InvalidateEPGCaches()
+	c.epgEnricher.PromoteMappedPreviewPrograms()
+	go c.epgEnricher.EnsureMappedProgramsLoaded()
+	c.InvalidateEPGCachesForMapping()
 	ctx.JSON(http.StatusOK, gin.H{
 		"status":   "success",
 		"mappings": c.epgEnricher.GetCustomMappings(),
@@ -1736,7 +1737,7 @@ func (c *Config) adminSetEPGOffset(ctx *gin.Context) {
 		return
 	}
 	c.epgEnricher.SetChannelOffset(payload.ChannelID, payload.OffsetMinutes)
-	c.InvalidateEPGCaches()
+	c.InvalidateEPGCachesForMapping()
 	ctx.JSON(http.StatusOK, gin.H{
 		"status":         "success",
 		"channel_id":     strings.TrimSpace(payload.ChannelID),

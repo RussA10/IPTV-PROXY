@@ -891,6 +891,34 @@ func (c *Config) InvalidateEPGCaches() {
 	rawPlaylistCacheLock.Unlock()
 }
 
+// InvalidateEPGCachesForMapping clears XMLTV, M3U, and EPG-carrying metadata caches
+// without wiping unrelated VOD/Series/Category caches from the upstream provider.
+func (c *Config) InvalidateEPGCachesForMapping() {
+	if c == nil {
+		return
+	}
+	if c.xmltvCache != nil {
+		c.xmltvCache.Clear()
+	}
+	if c.metadataCache != nil {
+		c.metadataCache.DeletePrefixes(
+			"get_live_streams",
+			"get_short_epg",
+			"get_simple_data_table",
+			"get_simple_date_table",
+			"admin_epg_live_streams",
+		)
+	}
+	xtreamM3uCacheLock.Lock()
+	xtreamM3uCache = map[string]cacheMeta{}
+	xtreamM3uCacheLock.Unlock()
+
+	rawPlaylistCacheLock.Lock()
+	rawPlaylistCache = map[string]*m3u.Playlist{}
+	rawPlaylistCacheTime = map[string]time.Time{}
+	rawPlaylistCacheLock.Unlock()
+}
+
 // GetLiveStreamMetadataList returns all cached live stream metadata entries.
 func (c *Config) GetLiveStreamMetadataList() []StreamRoutingTarget {
 	if c == nil {

@@ -129,6 +129,34 @@ func (c *responseCache) Clear() {
 	c.currentBytes = 0
 }
 
+// DeletePrefixes removes only cache entries whose keys start with any of the given prefixes.
+func (c *responseCache) DeletePrefixes(prefixes ...string) {
+	if c == nil || len(prefixes) == 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for key, elem := range c.entries {
+		matched := false
+		for _, prefix := range prefixes {
+			if strings.HasPrefix(key, prefix) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			continue
+		}
+		c.evictList.Remove(elem)
+		entry := elem.Value.(*cachedResponse)
+		c.currentBytes -= entry.sizeBytes
+		delete(c.entries, key)
+	}
+	if c.currentBytes < 0 {
+		c.currentBytes = 0
+	}
+}
+
 type inFlightGroup struct {
 	mu    sync.Mutex
 	calls map[string]*inFlightCall
