@@ -216,6 +216,8 @@ type EPGEnricher struct {
 	previewWindowEnd      time.Time
 	previewBuiltAt        time.Time
 	previewPrograms       map[string]map[string][]EPGProgram
+	emptyMappedChecked    map[string]bool
+	mappedLoadMu          sync.Mutex
 	optionsCache          []EPGChannelOption
 	optionsCacheAt        time.Time
 	optionsCacheRefTime   time.Time
@@ -1275,6 +1277,7 @@ func (e *EPGEnricher) refreshSources(force bool, onlyID string) {
 		e.previewPrograms = nil
 	}
 	e.optionsCache = nil
+	e.emptyMappedChecked = nil
 	e.programsMap = newProgMap
 	e.channels = newChannels
 	e.channelIndex = newIndex
@@ -2764,7 +2767,7 @@ func (e *EPGEnricher) PruneUnusedPrograms() {
 	}
 
 	now := time.Now()
-	prevStart, prevEnd := now.Add(-1*time.Hour), now.Add(6*time.Hour)
+	prevStart, prevEnd := now.Add(-2*time.Hour), now.Add(6*time.Hour)
 
 	e.mu.Lock()
 	if e.programsPruned {
@@ -2838,7 +2841,7 @@ func (e *EPGEnricher) ensurePreviewWindow(refTime time.Time) {
 	}
 	valid := e.previewPrograms != nil &&
 		!refTime.Before(e.previewWindowStart) &&
-		!refTime.Add(90*time.Minute).After(e.previewWindowEnd) &&
+		!refTime.Add(6*time.Hour).After(e.previewWindowEnd) &&
 		time.Since(e.previewBuiltAt) < 2*time.Hour
 	if valid {
 		e.mu.RUnlock()
@@ -2856,7 +2859,7 @@ func (e *EPGEnricher) ensurePreviewWindow(refTime time.Time) {
 		return
 	}
 
-	winStart := refTime.Add(-1 * time.Hour)
+	winStart := refTime.Add(-2 * time.Hour)
 	winEnd := refTime.Add(6 * time.Hour)
 	built := make(map[string]map[string][]EPGProgram, len(sourcesCopy))
 	var builtMu sync.Mutex
@@ -2935,12 +2938,110 @@ func (e *EPGEnricher) openCachedXMLTVFile(source EPGSourceItem) (io.ReadCloser, 
 	return body, err
 }
 
+func (e *EPGEnricher) promoteFromPreviewLocked(targetID, preferredSrc string) bool {
+	if targetID == "" {
+		return false
+	}
+	sourcesByID := make(map[string]EPGSourceItem, len(e.sources))
+	for _, s := range e.sources {
+		sourcesByID[s.ID] = s
+	}
+	promoteFrom := func(srcID string, srcMap map[string][]EPGProgram) bool {
+		if len(srcMap) == 0 {
+			return false
+		}
+		progs := srcMap[targetID]
+		if len(progs) == 0 {
+			return false
+		}
+		copied := append([]EPGProgram(nil), progs...)
+		if e.sourcePrograms[srcID] == nil {
+			e.sourcePrograms[srcID] = make(map[string][]EPGProgram)
+		}
+		e.sourcePrograms[srcID][targetID] = copied
+		catGroup := epgSourceCategoryGroup(sourcesByID[srcID])
+		if catGroup == "" {
+			e.programsMap[targetID] = copied
+		} else {
+			if e.categoryPrograms[catGroup] == nil {
+				e.categoryPrograms[catGroup] = make(map[string][]EPGProgram)
+			}
+			e.categoryPrograms[catGroup][targetID] = copied
+		}
+		return true
+	}
+
+	if preferredSrc != "" {
+		for _, winMap := range []map[string]map[string][]EPGProgram{e.previewPrograms, e.searchWindowPrograms} {
+			if winMap != nil && promoteFrom(preferredSrc, winMap[preferredSrc]) {
+				return true
+			}
+		}
+		return false
+	}
+
+	for _, winMap := range []map[string]map[string][]EPGProgram{e.previewPrograms, e.searchWindowPrograms} {
+		if winMap == nil {
+			continue
+		}
+		for srcID, srcMap := range winMap {
+			if promoteFrom(srcID, srcMap) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// PromoteMappedPreviewPrograms immediately promotes any in-memory preview schedules for custom-mapped
+// channels so they are available without waiting for a full XMLTV disk re-parse.
+func (e *EPGEnricher) PromoteMappedPreviewPrograms() {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.programsPruned || len(e.customMappings) == 0 {
+		return
+	}
+	for key, targetID := range e.customMappings {
+		if targetID == "" {
+			continue
+		}
+		preferredSrc := e.customMappingSources[key]
+		if preferredSrc != "" {
+			if len(e.sourcePrograms[preferredSrc][targetID]) == 0 {
+				e.promoteFromPreviewLocked(targetID, preferredSrc)
+			}
+			continue
+		}
+		if len(e.programsMap[targetID]) > 0 {
+			continue
+		}
+		found := false
+		for _, grpMap := range e.categoryPrograms {
+			if len(grpMap[targetID]) > 0 {
+				found = true
+				break
+			}
+		}
+		if !found {
+			e.promoteFromPreviewLocked(targetID, "")
+		}
+	}
+}
+
 // EnsureMappedProgramsLoaded ensures all custom-mapped XMLTV channels have their
 // programme schedules loaded in memory (including when unused schedules were pruned).
 func (e *EPGEnricher) EnsureMappedProgramsLoaded() {
 	if e == nil {
 		return
 	}
+	e.mappedLoadMu.Lock()
+	defer e.mappedLoadMu.Unlock()
+
+	e.PromoteMappedPreviewPrograms()
+
 	e.mu.RLock()
 	if !e.programsPruned || len(e.customMappings) == 0 {
 		e.mu.RUnlock()
@@ -2955,7 +3056,7 @@ func (e *EPGEnricher) EnsureMappedProgramsLoaded() {
 		}
 		preferredSrc := e.customMappingSources[key]
 		if preferredSrc != "" {
-			if len(e.sourcePrograms[preferredSrc][targetID]) == 0 {
+			if len(e.sourcePrograms[preferredSrc][targetID]) == 0 && !e.emptyMappedChecked[preferredSrc+"|"+targetID] {
 				missing[targetID] = true
 				missingSourceIDs[preferredSrc] = true
 			}
@@ -2981,24 +3082,28 @@ func (e *EPGEnricher) EnsureMappedProgramsLoaded() {
 		return
 	}
 
-	// Find which cached sources contain the missing channel IDs
+	// Find which locally cached sources actually contain the missing channel IDs
 	var candidateSources []EPGSourceItem
 	for _, s := range e.sources {
 		if !s.Enabled {
 			continue
 		}
-		if missingSourceIDs[s.ID] {
-			candidateSources = append(candidateSources, s)
+		if _, statErr := os.Stat(e.cacheFilePath(s.ID)); statErr != nil {
 			continue
 		}
-		if len(missingWithoutSource) == 0 {
-			continue
-		}
+		hasChannel := false
 		for _, ch := range e.sourceChannels[s.ID] {
-			if missingWithoutSource[ch.ID] {
-				candidateSources = append(candidateSources, s)
+			if missingSourceIDs[s.ID] && missing[ch.ID] && !e.emptyMappedChecked[s.ID+"|"+ch.ID] {
+				hasChannel = true
 				break
 			}
+			if missingWithoutSource[ch.ID] && !e.emptyMappedChecked[s.ID+"|"+ch.ID] {
+				hasChannel = true
+				break
+			}
+		}
+		if hasChannel {
+			candidateSources = append(candidateSources, s)
 		}
 	}
 	e.mu.RUnlock()
@@ -3012,7 +3117,7 @@ func (e *EPGEnricher) EnsureMappedProgramsLoaded() {
 	windowEnd := now.Add(36 * time.Hour)
 
 	for _, s := range candidateSources {
-		body, err := e.openCachedXMLTVFile(s)
+		body, err := os.Open(e.cacheFilePath(s.ID))
 		if err != nil {
 			continue
 		}
@@ -3029,9 +3134,13 @@ func (e *EPGEnricher) EnsureMappedProgramsLoaded() {
 		if e.sourcePrograms[s.ID] == nil {
 			e.sourcePrograms[s.ID] = make(map[string][]EPGProgram)
 		}
+		if e.emptyMappedChecked == nil {
+			e.emptyMappedChecked = make(map[string]bool)
+		}
 		for cid := range missing {
 			progs := pMap[cid]
 			if len(progs) == 0 {
+				e.emptyMappedChecked[s.ID+"|"+cid] = true
 				continue
 			}
 			sort.Slice(progs, func(i, j int) bool {

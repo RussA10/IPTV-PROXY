@@ -592,3 +592,49 @@ func TestGzipMiddleware(t *testing.T) {
 		t.Fatalf("expected empty Content-Encoding on empty 401 response, got %q", rec2.Header().Get("Content-Encoding"))
 	}
 }
+
+func TestPromoteMappedPreviewProgramsAndDeletePrefixes(t *testing.T) {
+	now := time.Now().UTC()
+	src := EPGSourceItem{
+		ID:      "preset_ca_quebec",
+		Name:    "CA",
+		URL:     "https://example.com/epg_ripper_CA2.xml.gz",
+		Enabled: true,
+	}
+	e := &EPGEnricher{
+		sources:              []EPGSourceItem{src},
+		programsMap:          map[string][]EPGProgram{},
+		categoryPrograms:     map[string]map[string][]EPGProgram{},
+		sourcePrograms:       map[string]map[string][]EPGProgram{},
+		customMappings:       map[string]string{"16126": "Makeful.TV.SD.ca2"},
+		customMappingSources: map[string]string{"16126": src.ID},
+		programsPruned:       true,
+		previewPrograms: map[string]map[string][]EPGProgram{
+			src.ID: {
+				"Makeful.TV.SD.ca2": {
+					{Title: "The Repair Shop", Start: now.Add(-10 * time.Minute), End: now.Add(50 * time.Minute)},
+				},
+			},
+		},
+	}
+
+	e.PromoteMappedPreviewPrograms()
+
+	if got := e.sourcePrograms[src.ID]["Makeful.TV.SD.ca2"]; len(got) != 1 || got[0].Title != "The Repair Shop" {
+		t.Fatalf("expected Makeful.TV.SD.ca2 promoted into sourcePrograms immediately, got %+v", got)
+	}
+	if got := e.categoryPrograms["AM"]["Makeful.TV.SD.ca2"]; len(got) != 1 || got[0].Title != "The Repair Shop" {
+		t.Fatalf("expected Makeful.TV.SD.ca2 promoted into categoryPrograms[AM], got %+v", got)
+	}
+
+	rc := newResponseCache(time.Minute)
+	rc.Set("get_live_streams|all", []byte("live"), "application/json")
+	rc.Set("get_vod_streams|all", []byte("vod"), "application/json")
+	rc.DeletePrefixes("get_live_streams", "get_short_epg")
+	if _, ok, _ := rc.Get("get_live_streams|all"); ok {
+		t.Fatalf("expected get_live_streams|all to be evicted")
+	}
+	if _, ok, _ := rc.Get("get_vod_streams|all"); !ok {
+		t.Fatalf("expected get_vod_streams|all to remain cached")
+	}
+}
