@@ -1622,7 +1622,7 @@ func (c *Config) adminGetEPGProgramme(ctx *gin.Context) {
 		windowStart = time.Unix(parsed, 0)
 	}
 	windowEnd := windowStart.Add(time.Duration(windowHours) * time.Hour)
-	c.epgEnricher.EnsureWindowLoaded(windowStart)
+	c.epgEnricher.EnsureWindowLoaded(windowStart, time.Duration(windowHours)*time.Hour)
 	programmes := c.epgEnricher.LookupProgrammesFromSource(channelName, epgID, sourceID)
 	if len(programmes) == 0 && sourceID != "" {
 		programmes = c.epgEnricher.LookupProgrammes(channelName, epgID)
