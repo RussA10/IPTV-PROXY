@@ -216,6 +216,7 @@ type EPGEnricher struct {
 	previewWindowEnd      time.Time
 	previewBuiltAt        time.Time
 	previewPrograms       map[string]map[string][]EPGProgram
+	previewWindowMu       sync.Mutex
 	emptyMappedChecked    map[string]bool
 	mappedLoadMu          sync.Mutex
 	optionsCache          []EPGChannelOption
@@ -752,7 +753,7 @@ func (e *EPGEnricher) GetChannelIcon(epgID string) string {
 }
 
 func (e *EPGEnricher) GetEPGChannelOptions(now time.Time) []EPGChannelOption {
-	e.ensurePreviewWindow(now)
+	e.ensurePreviewWindow(now, 2*time.Hour)
 
 	e.mu.RLock()
 	refDiff := now.Sub(e.optionsCacheRefTime)
@@ -1261,7 +1262,7 @@ func (e *EPGEnricher) refreshSources(force bool, onlyID string) {
 	}
 
 	if usedIDs, ok := e.collectUsedEPGChannelIDs(newIndex, categoryIndexes, newSourceIndexes); ok {
-		prevStart, prevEnd := now.Add(-1*time.Hour), now.Add(6*time.Hour)
+		prevStart, prevEnd := now.Add(-2*time.Hour), now.Add(12*time.Hour)
 		preview := extractPreviewWindowPrograms(newSourcePrograms, prevStart, prevEnd)
 		kept, dropped := pruneProgramMaps(usedIDs, newProgMap, categoryPrograms, newSourcePrograms)
 		log.Printf("[iptv-proxy] Pruned unused EPG schedules: kept %d active channel schedules, dropped %d unused", kept, dropped)
@@ -2071,7 +2072,7 @@ func (e *EPGEnricher) LookupProgrammes(channelName, epgID string) []EPGProgram {
 			return progs
 		}
 		e.mu.RUnlock()
-		e.ensurePreviewWindow(time.Now())
+		e.ensurePreviewWindow(time.Now(), 2*time.Hour)
 		e.mu.RLock()
 		if progs := e.lookupPrunedWindowLocked(candidates, ""); len(progs) > 0 {
 			return progs
@@ -2120,7 +2121,7 @@ func (e *EPGEnricher) LookupProgrammesFromSource(channelName, epgID, sourceID st
 		}
 		e.mu.RUnlock()
 		if pruned {
-			e.ensurePreviewWindow(time.Now())
+			e.ensurePreviewWindow(time.Now(), 2*time.Hour)
 			e.mu.RLock()
 			progs := e.lookupPrunedWindowLocked(keys, sourceID)
 			e.mu.RUnlock()
@@ -2767,7 +2768,7 @@ func (e *EPGEnricher) PruneUnusedPrograms() {
 	}
 
 	now := time.Now()
-	prevStart, prevEnd := now.Add(-2*time.Hour), now.Add(6*time.Hour)
+	prevStart, prevEnd := now.Add(-2*time.Hour), now.Add(12*time.Hour)
 
 	e.mu.Lock()
 	if e.programsPruned {
@@ -2825,25 +2826,36 @@ func extractPreviewWindowPrograms(
 	return out
 }
 
-// EnsureWindowLoaded ensures the pruned preview window covers refTime when schedules are pruned.
-func (e *EPGEnricher) EnsureWindowLoaded(refTime time.Time) {
-	e.ensurePreviewWindow(refTime)
+// EnsureWindowLoaded ensures the pruned preview window covers [refTime, refTime+minAhead] when schedules are pruned.
+func (e *EPGEnricher) EnsureWindowLoaded(refTime time.Time, minAhead time.Duration) {
+	if minAhead <= 0 {
+		minAhead = 2 * time.Hour
+	}
+	e.ensurePreviewWindow(refTime, minAhead)
 }
 
-func (e *EPGEnricher) ensurePreviewWindow(refTime time.Time) {
+func (e *EPGEnricher) ensurePreviewWindow(refTime time.Time, minAhead time.Duration) {
 	if e == nil {
 		return
 	}
+	isWindowValid := func() bool {
+		return !e.programsPruned || (e.previewPrograms != nil &&
+			!refTime.Before(e.previewWindowStart) &&
+			!refTime.Add(minAhead).After(e.previewWindowEnd) &&
+			time.Since(e.previewBuiltAt) < 2*time.Hour)
+	}
 	e.mu.RLock()
-	if !e.programsPruned {
+	if isWindowValid() {
 		e.mu.RUnlock()
 		return
 	}
-	valid := e.previewPrograms != nil &&
-		!refTime.Before(e.previewWindowStart) &&
-		!refTime.Add(6*time.Hour).After(e.previewWindowEnd) &&
-		time.Since(e.previewBuiltAt) < 2*time.Hour
-	if valid {
+	e.mu.RUnlock()
+
+	e.previewWindowMu.Lock()
+	defer e.previewWindowMu.Unlock()
+
+	e.mu.RLock()
+	if isWindowValid() {
 		e.mu.RUnlock()
 		return
 	}
@@ -2860,7 +2872,11 @@ func (e *EPGEnricher) ensurePreviewWindow(refTime time.Time) {
 	}
 
 	winStart := refTime.Add(-2 * time.Hour)
-	winEnd := refTime.Add(6 * time.Hour)
+	ahead := 12 * time.Hour
+	if minAhead+2*time.Hour > ahead {
+		ahead = minAhead + 2*time.Hour
+	}
+	winEnd := refTime.Add(ahead)
 	built := make(map[string]map[string][]EPGProgram, len(sourcesCopy))
 	var builtMu sync.Mutex
 	var wg sync.WaitGroup
@@ -2871,7 +2887,7 @@ func (e *EPGEnricher) ensurePreviewWindow(refTime time.Time) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			body, err := e.openCachedXMLTVFile(src)
+			body, err := os.Open(e.cacheFilePath(src.ID))
 			if err != nil {
 				return
 			}
