@@ -638,3 +638,63 @@ func TestPromoteMappedPreviewProgramsAndDeletePrefixes(t *testing.T) {
 		t.Fatalf("expected get_vod_streams|all to remain cached")
 	}
 }
+
+func TestEPGGuideAndEventImprovements(t *testing.T) {
+	etLoc := resolveEventLocation("ET")
+	now := time.Date(2026, time.December, 14, 15, 0, 0, 0, etLoc)
+
+	// 1. WNBA / day-first / hour-only / French HhMM event formats
+	if progs := ParseLiveEventFromChannelName("US - WNBA 01 : ACES @ LIBERTY 15 DEC – 7 PM ET", now); len(progs) != 2 {
+		t.Fatalf("expected day-first + hour-only WNBA event to produce Upcoming + Event, got %d", len(progs))
+	}
+	if progs := ParseLiveEventFromChannelName("FR - WNBA : LYON @ PARIS 15 DÉC 20h45 FR", now); len(progs) != 2 {
+		t.Fatalf("expected French HhMM WNBA event to produce Upcoming + Event, got %d", len(progs))
+	}
+	if progs := ParseLiveEventFromChannelName("FR - FRANCE 2 FR", now); len(progs) != 0 {
+		t.Fatalf("expected normal channel 'FR - FRANCE 2 FR' not to parse as live event, got %+v", progs)
+	}
+
+	// 2. Apple TV+, Netflix 24/7, WNBA, Movie normalization aliases
+	aliasPairs := [][2]string{
+		{"US | APPLE TV+", "Apple TV+ Originals"},
+		{"CA | APPLE TV", "Apple.TV+.Originals.Dummy.us"},
+		{"24/7 NETFLIX", "Netflix.Dummy.us"},
+		{"US | WNBA", "WNBA.dummy.us"},
+		{"US | PARAMOUNT MOVIE CHANNEL", "Paramount+ Movies"},
+	}
+	for _, pair := range aliasPairs {
+		k1 := NormalizeEPGChannelKey(pair[0])
+		k2 := NormalizeEPGChannelKey(pair[1])
+		if k1 == "" || k1 != k2 {
+			t.Fatalf("expected NormalizeEPGChannelKey(%q)=%q to match NormalizeEPGChannelKey(%q)=%q", pair[0], k1, pair[1], k2)
+		}
+	}
+
+	// 3. Movie/Cinema XMLTV programmes must not be dropped, while "No Information" is still dropped
+	xmlData := `<?xml version="1.0" encoding="UTF-8"?>
+<tv>
+  <channel id="Movie.Dummy.us"><display-name>Movie</display-name></channel>
+  <programme start="20261214190000 +0000" stop="20261214210000 +0000" channel="Movie.Dummy.us"><title>Movie</title></programme>
+  <programme start="20261214210000 +0000" stop="20261214220000 +0000" channel="Movie.Dummy.us"><title>No Information</title></programme>
+</tv>`
+	winStart := time.Date(2026, 12, 14, 18, 0, 0, 0, time.UTC)
+	winEnd := time.Date(2026, 12, 14, 23, 0, 0, 0, time.UTC)
+	pMap, cMap, idxMap := map[string][]EPGProgram{}, map[string]EPGChannel{}, map[string]string{}
+	if _, _, _, err := parseXMLTVStream(strings.NewReader(xmlData), winStart, winEnd, "Dummy", "https://example.com/dummy.xml.gz", nil, pMap, cMap, idxMap); err != nil {
+		t.Fatalf("parseXMLTVStream failed: %v", err)
+	}
+	if len(pMap["Movie.Dummy.us"]) != 1 || pMap["Movie.Dummy.us"][0].Title != "Movie" {
+		t.Fatalf("expected Movie programme to be kept and No Information dropped, got %+v", pMap["Movie.Dummy.us"])
+	}
+
+	// 4. LookupProgrammesFromSource falls back to ParseLiveEventFromChannelName when source has no match
+	e := &EPGEnricher{
+		sourcePrograms: map[string]map[string][]EPGProgram{"src1": {}},
+		sourceIndexes:  map[string]map[string]string{"src1": {}},
+	}
+	futureTime := time.Now().Add(2 * time.Hour).In(etLoc)
+	chName := fmt.Sprintf("US - WNBA GAME 01 : ACES @ LIBERTY %s – %s", strings.ToUpper(futureTime.Format("Jan 2")), futureTime.Format("3:04 PM ET"))
+	if progs := e.LookupProgrammesFromSource(chName, "WNBA.GAME.01", "src1"); len(progs) == 0 {
+		t.Fatalf("expected LookupProgrammesFromSource to fall back to ParseLiveEventFromChannelName for %q", chName)
+	}
+}

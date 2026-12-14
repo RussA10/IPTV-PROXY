@@ -803,7 +803,7 @@ func (e *EPGEnricher) GetEPGChannelOptions(now time.Time) []EPGChannelOption {
 				}
 				brief := EPGProgramBrief{Title: program.Title, Start: program.Start, End: program.End}
 				if !now.Before(program.Start) && now.Before(program.End) {
-					if !IsPlaceholderEPGTitle(program.Title) {
+					if !isEmptyEPGTitle(program.Title) {
 						option.Current = &brief
 					}
 					continue
@@ -1456,6 +1456,12 @@ func NormalizeEPGChannelKey(s string) string {
 
 	// 3. Strip leading prefix before delimiter '|', ':', ' - '
 	norm = stripLeadingChannelPrefix(norm)
+	for _, p24 := range []string{"24/7 ", "24/7-", "24/7|", "24-7 ", "247 "} {
+		if strings.HasPrefix(norm, p24) {
+			norm = strings.TrimSpace(norm[len(p24):])
+			break
+		}
+	}
 
 	// 4. Tokenize by separators (spaces, dots, underscores, dashes, slashes, brackets)
 	words := strings.FieldsFunc(norm, func(r rune) bool {
@@ -1554,21 +1560,43 @@ func NormalizeEPGChannelKey(s string) string {
 		return "canalplus"
 	case res == "chektv" || strings.HasPrefix(res, "chekvancouver"):
 		return "chek"
+	case res == "appletv" || res == "appletv+" || res == "appletvplus" || res == "appletvoriginals" || res == "appletv+originals" || res == "appletv+originalsdummy":
+		return "appletv+"
+	case res == "netflixdummy" || res == "bellnetflix":
+		return "netflix"
+	case res == "wnbadummy" || res == "wnbabasketball":
+		return "wnba"
+	case res == "nbadummy" || res == "nbabasketball":
+		return "nba"
+	case res == "paramountmoviechannel" || res == "paramountmoviechanneldummy" || res == "paramountmovies" || res == "paramount+movies" || res == "paramountplusmovies":
+		return "paramountmovies"
 	}
 
 	return res
 }
 
-// IsPlaceholderEPGTitle detects generic dummy titles like "CINEMA" or "NO INFORMATION".
-func IsPlaceholderEPGTitle(title string) bool {
+// isEmptyEPGTitle detects explicit "no guide data" strings without dropping valid generic
+// XMLTV channel schedules such as "Movie" or "Cinema".
+func isEmptyEPGTitle(title string) bool {
 	t := strings.ToLower(strings.TrimSpace(title))
 	if t == "" {
 		return true
 	}
 	switch t {
 	case "no information", "no info", "no epg", "no data", "n/a", "none", "unknown", "off air", "tba", "tbd",
-		"pas d'information", "aucune information", "programme indéterminé", "information non disponible",
-		"cinema", "cinéma", "film", "films", "movie", "movies", "show", "series":
+		"pas d'information", "aucune information", "programme indéterminé", "information non disponible":
+		return true
+	}
+	return false
+}
+
+// IsPlaceholderEPGTitle detects generic dummy titles like "CINEMA" or "NO INFORMATION".
+func IsPlaceholderEPGTitle(title string) bool {
+	if isEmptyEPGTitle(title) {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(title)) {
+	case "cinema", "cinéma", "film", "films", "movie", "movies", "show", "series":
 		return true
 	}
 	return false
@@ -1823,7 +1851,7 @@ func parseXMLTVStreamFiltered(
 				if errProg != nil {
 					return cCount, pCount, skippedCh, errProg
 				}
-				if !IsPlaceholderEPGTitle(title) {
+				if !isEmptyEPGTitle(title) {
 					pMap[chanAttr] = append(pMap[chanAttr], EPGProgram{
 						Title:       title,
 						Description: desc,
@@ -2129,7 +2157,7 @@ func (e *EPGEnricher) LookupProgrammesFromSource(channelName, epgID, sourceID st
 				return progs
 			}
 		}
-		return nil
+		return ParseLiveEventFromChannelName(channelName, time.Now())
 	}
 	return e.LookupProgrammes(channelName, epgID)
 }
@@ -2339,9 +2367,10 @@ func (e *EPGEnricher) lookupProgramsForTargetLocked(target StreamRoutingTarget, 
 }
 
 var (
-	liveEventDateRe = regexp.MustCompile(`(?i)\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|SEPT|OCT|NOV|DEC)\s+(\d{1,2})\b`)
-	liveEventTimeRe = regexp.MustCompile(`(?i)\b(\d{1,2}):(\d{2})\s*(AM|PM)?\s*(ET|EST|EDT|CT|CST|CDT|MT|MST|MDT|PT|PST|PDT|UK|GMT|BST|CET|CEST|FR|PAR|PARIS|UTC)\b`)
-	liveEventCombat = regexp.MustCompile(`(?i)\b(FURY|JOSHUA|BOXING|UFC|BKFC|ARES|MMA|PPV|WRESTLE|FIGHT|BELLATOR|PFL)\b`)
+	liveEventDateMonthFirstRe = regexp.MustCompile(`(?i)\b(JANV?|F[EÉ]V|FEB|MARS?|APR|AVR|MAY|MAI|JUIN|JUN|JUIL|JUL|AO[UÛ]T|AUG|SEPT?|OCT|NOV|D[EÉ]C)\.?\s+(\d{1,2})(?:ST|ND|RD|TH)?\b`)
+	liveEventDateDayFirstRe   = regexp.MustCompile(`(?i)\b(\d{1,2})(?:ST|ND|RD|TH)?\s+(JANV?|F[EÉ]V|FEB|MARS?|APR|AVR|MAY|MAI|JUIN|JUN|JUIL|JUL|AO[UÛ]T|AUG|SEPT?|OCT|NOV|D[EÉ]C)\.?\b`)
+	liveEventTimeRe           = regexp.MustCompile(`(?i)\b(\d{1,2})(?:[:h](\d{2})\s*(AM|PM)?|\s*(AM|PM))\s*(ET|EST|EDT|CT|CST|CDT|MT|MST|MDT|PT|PST|PDT|UK|GMT|BST|CET|CEST|FR|PAR|PARIS|UTC)\b`)
+	liveEventCombat           = regexp.MustCompile(`(?i)\b(FURY|JOSHUA|BOXING|UFC|BKFC|ARES|MMA|PPV|WRESTLE|FIGHT|BELLATOR|PFL)\b`)
 )
 
 func resolveEventLocation(tzCode string) *time.Location {
@@ -2382,22 +2411,22 @@ func resolveEventLocation(tzCode string) *time.Location {
 }
 
 func parseMonthAbbr(abbr string) (time.Month, bool) {
-	switch strings.ToUpper(abbr) {
-	case "JAN":
+	switch strings.ToUpper(strings.TrimSuffix(abbr, ".")) {
+	case "JAN", "JANV":
 		return time.January, true
-	case "FEB":
+	case "FEB", "FEV", "FÉV":
 		return time.February, true
-	case "MAR":
+	case "MAR", "MARS":
 		return time.March, true
-	case "APR":
+	case "APR", "AVR":
 		return time.April, true
-	case "MAY":
+	case "MAY", "MAI":
 		return time.May, true
-	case "JUN":
+	case "JUN", "JUIN":
 		return time.June, true
-	case "JUL":
+	case "JUL", "JUIL":
 		return time.July, true
-	case "AUG":
+	case "AUG", "AOUT", "AOÛT":
 		return time.August, true
 	case "SEP", "SEPT":
 		return time.September, true
@@ -2405,7 +2434,7 @@ func parseMonthAbbr(abbr string) (time.Month, bool) {
 		return time.October, true
 	case "NOV":
 		return time.November, true
-	case "DEC":
+	case "DEC", "DÉC":
 		return time.December, true
 	default:
 		return 0, false
@@ -2429,26 +2458,45 @@ func ParseLiveEventFromChannelName(channelName string, now time.Time) []EPGProgr
 	primary := name[:timeLoc[1]]
 	timeMatches := liveEventTimeRe.FindStringSubmatch(primary)
 	hour, errH := strconv.Atoi(timeMatches[1])
-	minute, errM := strconv.Atoi(timeMatches[2])
+	minute := 0
+	var errM error
+	if timeMatches[2] != "" {
+		minute, errM = strconv.Atoi(timeMatches[2])
+	}
 	if errH != nil || errM != nil || minute < 0 || minute > 59 || hour < 0 || hour > 23 {
 		return nil
 	}
-	ampm := strings.ToUpper(timeMatches[3])
+	ampmStr := timeMatches[3]
+	if ampmStr == "" {
+		ampmStr = timeMatches[4]
+	}
+	ampm := strings.ToUpper(ampmStr)
 	if ampm == "PM" && hour < 12 {
 		hour += 12
 	} else if ampm == "AM" && hour == 12 {
 		hour = 0
 	}
-	loc := resolveEventLocation(timeMatches[4])
+	loc := resolveEventLocation(timeMatches[5])
 
 	nowInLoc := now.In(loc)
 	month, day := nowInLoc.Month(), nowInLoc.Day()
 	cutIdx := timeLoc[0]
 
-	if dateLoc := liveEventDateRe.FindStringSubmatchIndex(primary); dateLoc != nil {
-		dateMatches := liveEventDateRe.FindStringSubmatch(primary)
+	if dateLoc := liveEventDateMonthFirstRe.FindStringSubmatchIndex(primary); dateLoc != nil {
+		dateMatches := liveEventDateMonthFirstRe.FindStringSubmatch(primary)
 		if parsedMonth, ok := parseMonthAbbr(dateMatches[1]); ok {
 			if parsedDay, errD := strconv.Atoi(dateMatches[2]); errD == nil && parsedDay >= 1 && parsedDay <= 31 {
+				month = parsedMonth
+				day = parsedDay
+				if dateLoc[0] < cutIdx {
+					cutIdx = dateLoc[0]
+				}
+			}
+		}
+	} else if dateLoc := liveEventDateDayFirstRe.FindStringSubmatchIndex(primary); dateLoc != nil {
+		dateMatches := liveEventDateDayFirstRe.FindStringSubmatch(primary)
+		if parsedMonth, ok := parseMonthAbbr(dateMatches[2]); ok {
+			if parsedDay, errD := strconv.Atoi(dateMatches[1]); errD == nil && parsedDay >= 1 && parsedDay <= 31 {
 				month = parsedMonth
 				day = parsedDay
 				if dateLoc[0] < cutIdx {
