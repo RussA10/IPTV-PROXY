@@ -60,23 +60,35 @@ type EPGChannelOption struct {
 
 // EPGSourceItem represents a configured external XMLTV EPG source.
 type EPGSourceItem struct {
-	ID           string    `json:"id"`
-	Name         string    `json:"name"`
-	URL          string    `json:"url"`
-	Enabled      bool      `json:"enabled"`
-	LastUpdated  time.Time `json:"last_updated,omitempty"`
-	ChannelCount int       `json:"channel_count"`
-	ProgramCount int       `json:"program_count"`
-	LastError    string    `json:"last_error,omitempty"`
+	ID              string    `json:"id"`
+	Name            string    `json:"name"`
+	URL             string    `json:"url"`
+	Enabled         bool      `json:"enabled"`
+	LastUpdated     time.Time `json:"last_updated,omitempty"`
+	ChannelCount    int       `json:"channel_count"`
+	ProgramCount    int       `json:"program_count"`
+	LastError       string    `json:"last_error,omitempty"`
+	WebLastModified string    `json:"web_last_modified,omitempty"`
+	UsedChannels    int       `json:"used_channels"`
+	RedundantWith   string    `json:"redundant_with,omitempty"`
+	OverlapPct      int       `json:"overlap_pct,omitempty"`
 }
 
 // EPGSourceProgress tracks real-time download/parsing progress for an XMLTV source.
 type EPGSourceProgress struct {
-	Stage      string `json:"stage"` // "queued", "downloading", "parsing", "done", "error"
+	Stage      string `json:"stage"` // "queued", "downloading", "parsing", "done", "skipped", "error"
+	Skipped    bool   `json:"skipped,omitempty"`
 	Channels   int    `json:"channels"`
 	Programs   int    `json:"programs"`
 	BytesRead  int64  `json:"bytes_read,omitempty"`
 	TotalBytes int64  `json:"total_bytes,omitempty"`
+}
+
+type epgCacheMeta struct {
+	ETag          string    `json:"etag,omitempty"`
+	LastModified  string    `json:"last_modified,omitempty"`
+	ContentLength int64     `json:"content_length,omitempty"`
+	CheckedAt     time.Time `json:"checked_at,omitempty"`
 }
 
 // BuiltInEPGPresets provides 1-click popular community XMLTV sources.
@@ -205,6 +217,9 @@ type EPGEnricher struct {
 	sourceIndexes    map[string]map[string]string
 	sourcePrograms   map[string]map[string][]EPGProgram
 	sourceProgress   map[string]EPGSourceProgress
+	webLastModified  map[string]string
+	webCheckAt       time.Time
+	webCheckRunning  bool
 
 	isRefreshing          bool
 	programsPruned        bool
@@ -615,6 +630,180 @@ func (e *EPGEnricher) GetSources() []EPGSourceItem {
 	return res
 }
 
+func parseHTTPLastModified(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if t, err := http.ParseTime(raw); err == nil {
+		return t.UTC().Format(time.RFC3339)
+	}
+	return raw
+}
+
+func fetchEPGWebLastModified(urlStr string) string {
+	trimmed := strings.TrimSpace(urlStr)
+	if trimmed == "" || !strings.Contains(trimmed, "://") || strings.HasPrefix(strings.ToLower(trimmed), "file://") {
+		return ""
+	}
+	ua := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+	tryHead := func(client *http.Client) (string, bool) {
+		req, err := http.NewRequest("HEAD", urlStr, nil)
+		if err != nil {
+			return "", false
+		}
+		req.Header.Set("User-Agent", ua)
+		req.Header.Set("Accept", "*/*")
+		resp, err := client.Do(req)
+		if err != nil {
+			return "", false
+		}
+		resp.Body.Close()
+		if resp.StatusCode >= 200 && resp.StatusCode < 400 {
+			return parseHTTPLastModified(resp.Header.Get("Last-Modified")), true
+		}
+		return "", false
+	}
+	directClient := &http.Client{
+		Timeout:   8 * time.Second,
+		Transport: &http.Transport{Proxy: nil, TLSHandshakeTimeout: 5 * time.Second},
+	}
+	if lm, ok := tryHead(directClient); ok {
+		return lm
+	}
+	proxyClient := &http.Client{Timeout: 8 * time.Second}
+	if lm, ok := tryHead(proxyClient); ok {
+		return lm
+	}
+	return ""
+}
+
+// CheckWebUpdatesIfStale performs a lightweight background HEAD check (at most every 5 min)
+// to populate online Last-Modified timestamps without downloading XMLTV payloads.
+func (e *EPGEnricher) CheckWebUpdatesIfStale() {
+	e.mu.Lock()
+	if e.webCheckRunning || time.Since(e.webCheckAt) < 60*time.Minute {
+		e.mu.Unlock()
+		return
+	}
+	e.webCheckRunning = true
+	sources := make([]EPGSourceItem, len(e.sources))
+	copy(sources, e.sources)
+	e.mu.Unlock()
+
+	go func() {
+		results := make(map[string]string, len(sources))
+		var mu sync.Mutex
+		var wg sync.WaitGroup
+		sem := make(chan struct{}, 4)
+		for _, s := range sources {
+			if !s.Enabled || strings.TrimSpace(s.URL) == "" {
+				continue
+			}
+			wg.Add(1)
+			go func(src EPGSourceItem) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				if lm := fetchEPGWebLastModified(src.URL); lm != "" {
+					mu.Lock()
+					results[src.ID] = lm
+					mu.Unlock()
+				}
+			}(s)
+		}
+		wg.Wait()
+
+		e.mu.Lock()
+		if e.webLastModified == nil {
+			e.webLastModified = make(map[string]string)
+		}
+		for id, lm := range results {
+			e.webLastModified[id] = lm
+		}
+		e.webCheckAt = time.Now()
+		e.webCheckRunning = false
+		e.mu.Unlock()
+	}()
+}
+
+// GetSourcesWithStats returns configured EPG sources enriched with web update dates,
+// actual used channel counts, and duplicate/overlap hints.
+func (e *EPGEnricher) GetSourcesWithStats() []EPGSourceItem {
+	e.mu.RLock()
+	res := make([]EPGSourceItem, len(e.sources))
+	copy(res, e.sources)
+	globalIdx := e.channelIndex
+	catIdx := e.categoryIndexes
+	srcIdx := e.sourceIndexes
+	srcChansCopy := make(map[string][]EPGChannel, len(e.sourceChannels))
+	for k, v := range e.sourceChannels {
+		srcChansCopy[k] = v
+	}
+	webLM := make(map[string]string, len(e.webLastModified))
+	for k, v := range e.webLastModified {
+		webLM[k] = v
+	}
+	e.mu.RUnlock()
+
+	usedIDs, hasTargets := e.collectUsedEPGChannelIDs(globalIdx, catIdx, srcIdx)
+
+	matchedSets := make([]map[string]bool, len(res))
+	for i := range res {
+		if lm := webLM[res[i].ID]; lm != "" {
+			res[i].WebLastModified = lm
+		} else if meta := loadEPGCacheMeta(e.cacheMetaPath(res[i].ID)); meta.LastModified != "" {
+			res[i].WebLastModified = parseHTTPLastModified(meta.LastModified)
+		}
+
+		if !hasTargets {
+			continue
+		}
+		chans := srcChansCopy[res[i].ID]
+		if len(chans) == 0 {
+			continue
+		}
+		m := make(map[string]bool)
+		for _, ch := range chans {
+			if usedIDs[ch.ID] {
+				m[ch.ID] = true
+			}
+		}
+		matchedSets[i] = m
+		res[i].UsedChannels = len(m)
+	}
+
+	if hasTargets {
+		for i := range res {
+			if !res[i].Enabled || len(matchedSets[i]) == 0 {
+				continue
+			}
+			for j := range res {
+				if i == j || !res[j].Enabled || len(matchedSets[j]) == 0 {
+					continue
+				}
+				// Only flag i as redundant against j if j covers at least as many matched channels (or ties with earlier priority).
+				if len(matchedSets[j]) < len(matchedSets[i]) || (len(matchedSets[j]) == len(matchedSets[i]) && j > i) {
+					continue
+				}
+				shared := 0
+				for cid := range matchedSets[i] {
+					if matchedSets[j][cid] {
+						shared++
+					}
+				}
+				pct := (shared * 100) / len(matchedSets[i])
+				if pct >= 90 && pct > res[i].OverlapPct {
+					res[i].OverlapPct = pct
+					res[i].RedundantWith = res[j].Name
+				}
+			}
+		}
+	}
+
+	return res
+}
+
 func (e *EPGEnricher) SaveSources(sources []EPGSourceItem) {
 	e.mu.Lock()
 	e.sources = sources
@@ -874,23 +1063,66 @@ func lookupChannelProgramsInMaps(channelID, canonicalID string, maps ...map[stri
 // It tries direct connection first (bypassing ALL_PROXY / VPN) to avoid Cloudflare 503 VPN blocks,
 // and falls back to the configured proxy client if direct connection fails.
 func fetchEPGStream(urlStr string) (io.ReadCloser, error) {
+	body, _, _, err := fetchEPGStreamConditional(urlStr, epgCacheMeta{})
+	return body, err
+}
+
+func fetchEPGStreamConditional(urlStr string, meta epgCacheMeta) (io.ReadCloser, epgCacheMeta, bool, error) {
 	trimmed := strings.TrimSpace(urlStr)
 	if strings.HasPrefix(strings.ToLower(trimmed), "file://") {
 		parsed, err := url.Parse(trimmed)
 		if err != nil {
-			return nil, err
+			return nil, meta, false, err
 		}
 		localPath := parsed.Path
 		if len(localPath) >= 3 && localPath[0] == '/' && localPath[2] == ':' {
 			localPath = localPath[1:]
 		}
-		return os.Open(filepath.FromSlash(localPath))
+		f, err := os.Open(filepath.FromSlash(localPath))
+		return f, meta, false, err
 	}
 	if !strings.Contains(trimmed, "://") {
-		return os.Open(trimmed)
+		f, err := os.Open(trimmed)
+		return f, meta, false, err
 	}
 
 	ua := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+	applyConditionalHeaders := func(req *http.Request) {
+		req.Header.Set("User-Agent", ua)
+		req.Header.Set("Accept", "*/*")
+		if meta.ETag != "" {
+			req.Header.Set("If-None-Match", meta.ETag)
+		}
+		if meta.LastModified != "" {
+			req.Header.Set("If-Modified-Since", meta.LastModified)
+		}
+	}
+	handleResponse := func(resp *http.Response) (io.ReadCloser, epgCacheMeta, bool, bool, error) {
+		if resp.StatusCode == http.StatusNotModified {
+			resp.Body.Close()
+			meta.CheckedAt = time.Now()
+			return nil, meta, true, true, nil
+		}
+		if resp.StatusCode == http.StatusOK {
+			lm := strings.TrimSpace(resp.Header.Get("Last-Modified"))
+			etag := strings.TrimSpace(resp.Header.Get("ETag"))
+			cl := resp.ContentLength
+			if meta.LastModified != "" && lm != "" && lm == meta.LastModified && meta.ContentLength > 0 && cl == meta.ContentLength {
+				resp.Body.Close()
+				meta.CheckedAt = time.Now()
+				return nil, meta, true, true, nil
+			}
+			newMeta := epgCacheMeta{
+				ETag:          etag,
+				LastModified:  lm,
+				ContentLength: cl,
+				CheckedAt:     time.Now(),
+			}
+			return resp.Body, newMeta, false, true, nil
+		}
+		resp.Body.Close()
+		return nil, meta, false, false, fmt.Errorf("HTTP %s", resp.Status)
+	}
 
 	// 1. Try Direct connection first (bypassing ALL_PROXY / Gluetun to prevent Cloudflare 503 VPN blocks)
 	directClient := &http.Client{
@@ -902,16 +1134,13 @@ func fetchEPGStream(urlStr string) (io.ReadCloser, error) {
 			TLSHandshakeTimeout: 15 * time.Second,
 		},
 	}
-	req1, err1 := http.NewRequest("GET", urlStr, nil)
-	if err1 == nil {
-		req1.Header.Set("User-Agent", ua)
-		req1.Header.Set("Accept", "*/*")
-		resp1, errResp1 := directClient.Do(req1)
-		if errResp1 == nil {
-			if resp1.StatusCode == http.StatusOK {
-				return resp1.Body, nil
+	if req1, err1 := http.NewRequest("GET", urlStr, nil); err1 == nil {
+		applyConditionalHeaders(req1)
+		if resp1, errResp1 := directClient.Do(req1); errResp1 == nil {
+			body, newMeta, notMod, ok, err := handleResponse(resp1)
+			if ok {
+				return body, newMeta, notMod, err
 			}
-			resp1.Body.Close()
 		}
 	}
 
@@ -919,19 +1148,15 @@ func fetchEPGStream(urlStr string) (io.ReadCloser, error) {
 	proxyClient := &http.Client{Timeout: 5 * time.Minute}
 	req2, err2 := http.NewRequest("GET", urlStr, nil)
 	if err2 != nil {
-		return nil, err2
+		return nil, meta, false, err2
 	}
-	req2.Header.Set("User-Agent", ua)
-	req2.Header.Set("Accept", "*/*")
+	applyConditionalHeaders(req2)
 	resp2, errResp2 := proxyClient.Do(req2)
 	if errResp2 != nil {
-		return nil, errResp2
+		return nil, meta, false, errResp2
 	}
-	if resp2.StatusCode != http.StatusOK {
-		resp2.Body.Close()
-		return nil, fmt.Errorf("HTTP %s", resp2.Status)
-	}
-	return resp2.Body, nil
+	body, newMeta, notMod, _, err := handleResponse(resp2)
+	return body, newMeta, notMod, err
 }
 
 func (e *EPGEnricher) cacheFilePath(sourceID string) string {
@@ -939,48 +1164,89 @@ func (e *EPGEnricher) cacheFilePath(sourceID string) string {
 	return filepath.Join(e.cacheDir, key+".xmltv")
 }
 
+func (e *EPGEnricher) cacheMetaPath(sourceID string) string {
+	key := base64.RawURLEncoding.EncodeToString([]byte(sourceID))
+	return filepath.Join(e.cacheDir, key+".meta.json")
+}
+
+func loadEPGCacheMeta(path string) epgCacheMeta {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return epgCacheMeta{}
+	}
+	var m epgCacheMeta
+	_ = json.Unmarshal(raw, &m)
+	return m
+}
+
+func saveEPGCacheMeta(path string, meta epgCacheMeta) {
+	if data, err := json.Marshal(meta); err == nil {
+		_ = os.WriteFile(path, data, 0644)
+	}
+}
+
 func (e *EPGEnricher) cachedEPGStream(source EPGSourceItem, force bool) (io.ReadCloser, bool, error) {
+	rc, downloaded, _, err := e.cachedEPGStreamWithStatus(source, force)
+	return rc, downloaded, err
+}
+
+func (e *EPGEnricher) cachedEPGStreamWithStatus(source EPGSourceItem, force bool) (io.ReadCloser, bool, bool, error) {
 	if err := os.MkdirAll(e.cacheDir, 0755); err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	path := e.cacheFilePath(source.ID)
+	metaPath := e.cacheMetaPath(source.ID)
+	_, cacheExists := os.Stat(path)
+
 	if !force {
 		if info, err := os.Stat(path); err == nil && time.Since(info.ModTime()) < epgCacheTTL {
 			f, openErr := os.Open(path)
-			return f, false, openErr
+			return f, false, true, openErr
 		}
 	}
-	body, err := fetchEPGStream(source.URL)
+
+	var condMeta epgCacheMeta
+	if cacheExists == nil {
+		condMeta = loadEPGCacheMeta(metaPath)
+	}
+	body, newMeta, notModified, err := fetchEPGStreamConditional(source.URL, condMeta)
 	if err != nil {
-		if _, statErr := os.Stat(path); statErr == nil {
+		if cacheExists == nil {
 			f, openErr := os.Open(path)
-			return f, false, openErr
+			return f, false, true, openErr
 		}
-		return nil, false, err
+		return nil, false, false, err
 	}
+	if notModified && cacheExists == nil {
+		saveEPGCacheMeta(metaPath, newMeta)
+		f, openErr := os.Open(path)
+		return f, false, true, openErr
+	}
+
 	tmp := path + ".tmp"
 	out, err := os.Create(tmp)
 	if err != nil {
 		body.Close()
-		return nil, false, err
+		return nil, false, false, err
 	}
 	_, copyErr := io.Copy(out, body)
 	body.Close()
 	closeErr := out.Close()
 	if copyErr != nil {
 		os.Remove(tmp)
-		return nil, false, copyErr
+		return nil, false, false, copyErr
 	}
 	if closeErr != nil {
 		os.Remove(tmp)
-		return nil, false, closeErr
+		return nil, false, false, closeErr
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		os.Remove(tmp)
-		return nil, false, err
+		return nil, false, false, err
 	}
+	saveEPGCacheMeta(metaPath, newMeta)
 	f, openErr := os.Open(path)
-	return f, openErr == nil, openErr
+	return f, openErr == nil, false, openErr
 }
 
 func isCatchAllEPGSource(source EPGSourceItem) bool {
@@ -1040,6 +1306,185 @@ func (e *EPGEnricher) refreshSources(force bool, onlyID string) {
 		return false
 	})
 
+	// Single-source refresh: only download and parse that one source without touching any other list.
+	if onlyID != "" {
+		var targetSrc *EPGSourceItem
+		for i := range sourcesCopy {
+			if sourcesCopy[i].ID == onlyID {
+				targetSrc = &sourcesCopy[i]
+				break
+			}
+		}
+		if targetSrc == nil {
+			return
+		}
+		e.mu.Lock()
+		e.sourceProgress = map[string]EPGSourceProgress{
+			targetSrc.ID: {Stage: "downloading"},
+		}
+		e.mu.Unlock()
+
+		rc, wasDownloaded, wasSkipped, err := e.cachedEPGStreamWithStatus(*targetSrc, force)
+		if err != nil {
+			e.updateSourceStatus(targetSrc.ID, 0, 0, err.Error(), false)
+			e.setSourceProgress(targetSrc.ID, EPGSourceProgress{Stage: "error"})
+			return
+		}
+		rc.Close()
+
+		e.mu.RLock()
+		alreadyIndexed := len(e.sourceChannels[targetSrc.ID]) > 0
+		e.mu.RUnlock()
+		if wasSkipped && alreadyIndexed {
+			e.setSourceProgress(targetSrc.ID, EPGSourceProgress{
+				Stage:    "skipped",
+				Skipped:  true,
+				Channels: targetSrc.ChannelCount,
+				Programs: targetSrc.ProgramCount,
+			})
+			return
+		}
+
+		body, _, errOpen := e.cachedEPGStream(*targetSrc, false)
+		if errOpen != nil {
+			e.updateSourceStatus(targetSrc.ID, 0, 0, errOpen.Error(), false)
+			e.setSourceProgress(targetSrc.ID, EPGSourceProgress{Stage: "error"})
+			return
+		}
+		var totalBytes int64
+		if info, statErr := os.Stat(e.cacheFilePath(targetSrc.ID)); statErr == nil {
+			totalBytes = info.Size()
+		}
+		var bytesRead int64
+		countedBody := &countingReader{r: body, read: &bytesRead}
+		e.setSourceProgress(targetSrc.ID, EPGSourceProgress{
+			Stage:      "parsing",
+			TotalBytes: totalBytes,
+		})
+
+		var reader io.Reader = countedBody
+		var gzReader *gzip.Reader
+		bufHeader := make([]byte, 2)
+		nRead, _ := io.ReadFull(countedBody, bufHeader)
+		if nRead == 2 && bufHeader[0] == 0x1f && bufHeader[1] == 0x8b {
+			combined := io.MultiReader(bytes.NewReader(bufHeader), countedBody)
+			if gz, gzErr := gzip.NewReader(combined); gzErr == nil {
+				gzReader = gz
+				reader = gz
+			} else {
+				reader = combined
+			}
+		} else if nRead > 0 {
+			reader = io.MultiReader(bytes.NewReader(bufHeader[:nRead]), countedBody)
+		}
+
+		now := time.Now()
+		windowStart := now.Add(-6 * time.Hour)
+		windowEnd := now.Add(36 * time.Hour)
+		sourcePrograms := make(map[string][]EPGProgram)
+		sourceChannels := make(map[string]EPGChannel)
+		sourceIndex := make(map[string]string)
+		lastProgressAt := time.Now()
+		cCount, pCount, _, errParse := parseXMLTVStreamWithProgress(
+			reader, windowStart, windowEnd,
+			targetSrc.Name, targetSrc.URL, nil,
+			sourcePrograms, sourceChannels, sourceIndex,
+			func(chCount, prCount int) {
+				if time.Since(lastProgressAt) >= 750*time.Millisecond {
+					lastProgressAt = time.Now()
+					e.setSourceProgress(targetSrc.ID, EPGSourceProgress{
+						Stage:      "parsing",
+						Channels:   chCount,
+						Programs:   prCount,
+						BytesRead:  atomic.LoadInt64(&bytesRead),
+						TotalBytes: totalBytes,
+					})
+				}
+			},
+		)
+		if gzReader != nil {
+			gzReader.Close()
+		}
+		body.Close()
+
+		chSlice := make([]EPGChannel, 0, len(sourceChannels))
+		for _, ch := range sourceChannels {
+			chSlice = append(chSlice, ch)
+		}
+
+		e.mu.Lock()
+		if e.sourceChannels == nil {
+			e.sourceChannels = make(map[string][]EPGChannel)
+		}
+		if e.sourceIndexes == nil {
+			e.sourceIndexes = make(map[string]map[string]string)
+		}
+		if e.sourcePrograms == nil {
+			e.sourcePrograms = make(map[string]map[string][]EPGProgram)
+		}
+		if e.channels == nil {
+			e.channels = make(map[string]EPGChannel)
+		}
+		if e.channelIndex == nil {
+			e.channelIndex = make(map[string]string)
+		}
+		if e.programsMap == nil {
+			e.programsMap = make(map[string][]EPGProgram)
+		}
+		e.sourceChannels[targetSrc.ID] = chSlice
+		e.sourceIndexes[targetSrc.ID] = sourceIndex
+		e.sourcePrograms[targetSrc.ID] = sourcePrograms
+		for id, ch := range sourceChannels {
+			e.channels[id] = ch
+		}
+		for id, progs := range sourcePrograms {
+			e.programsMap[id] = progs
+		}
+		for k, id := range sourceIndex {
+			e.channelIndex[k] = id
+		}
+		if catGrp := epgSourceCategoryGroup(*targetSrc); catGrp != "" {
+			if e.categoryPrograms == nil {
+				e.categoryPrograms = make(map[string]map[string][]EPGProgram)
+			}
+			if e.categoryIndexes == nil {
+				e.categoryIndexes = make(map[string]map[string]string)
+			}
+			if e.categoryPrograms[catGrp] == nil {
+				e.categoryPrograms[catGrp] = make(map[string][]EPGProgram)
+			}
+			if e.categoryIndexes[catGrp] == nil {
+				e.categoryIndexes[catGrp] = make(map[string]string)
+			}
+			for id, progs := range sourcePrograms {
+				e.categoryPrograms[catGrp][id] = progs
+			}
+			for k, id := range sourceIndex {
+				e.categoryIndexes[catGrp][k] = id
+			}
+		}
+		e.previewPrograms = nil
+		e.mu.Unlock()
+
+		errMsg := ""
+		if errParse != nil {
+			errMsg = errParse.Error()
+		}
+		e.updateSourceStatus(targetSrc.ID, cCount, pCount, errMsg, wasDownloaded)
+		finalStage := "done"
+		if errParse != nil && cCount == 0 && pCount == 0 {
+			finalStage = "error"
+		}
+		e.setSourceProgress(targetSrc.ID, EPGSourceProgress{
+			Stage:      finalStage,
+			Channels:   cCount,
+			Programs:   pCount,
+			BytesRead:  totalBytes,
+			TotalBytes: totalBytes,
+		})
+		return
+	}
+
 	if !force && onlyID == "" && len(activeSources) > 0 {
 		allFresh := true
 		e.mu.RLock()
@@ -1069,6 +1514,7 @@ func (e *EPGEnricher) refreshSources(force bool, onlyID string) {
 	// Step 1: Download / ensure disk cache in parallel (up to 4 concurrent downloads)
 	fetchErrors := make([]error, len(activeSources))
 	downloaded := make([]bool, len(activeSources))
+	skippedCache := make([]bool, len(activeSources))
 	var fetchWG sync.WaitGroup
 	sem := make(chan struct{}, 4)
 	for i, s := range activeSources {
@@ -1083,18 +1529,52 @@ func (e *EPGEnricher) refreshSources(force bool, onlyID string) {
 			} else if info, statErr := os.Stat(e.cacheFilePath(src.ID)); statErr != nil || time.Since(info.ModTime()) >= epgCacheTTL {
 				e.setSourceProgress(src.ID, EPGSourceProgress{Stage: "downloading"})
 			}
-			rc, wasDownloaded, err := e.cachedEPGStream(src, forceFetch)
+			rc, wasDownloaded, wasSkipped, err := e.cachedEPGStreamWithStatus(src, forceFetch)
 			if err != nil {
 				fetchErrors[idx] = err
 				e.setSourceProgress(src.ID, EPGSourceProgress{Stage: "error"})
 				return
 			}
 			downloaded[idx] = wasDownloaded
+			skippedCache[idx] = wasSkipped
 			rc.Close()
-			e.setSourceProgress(src.ID, EPGSourceProgress{Stage: "queued"})
+			if wasSkipped {
+				e.setSourceProgress(src.ID, EPGSourceProgress{
+					Stage:    "skipped",
+					Skipped:  true,
+					Channels: src.ChannelCount,
+					Programs: src.ProgramCount,
+				})
+			} else {
+				e.setSourceProgress(src.ID, EPGSourceProgress{Stage: "queued"})
+			}
 		}(i, s)
 	}
 	fetchWG.Wait()
+
+	// Fast path: if every source is unchanged in cache AND already indexed in memory, skip re-parsing XML completely.
+	if len(activeSources) > 0 {
+		allUnchangedAndIndexed := true
+		e.mu.RLock()
+		for i, s := range activeSources {
+			if fetchErrors[i] != nil || !skippedCache[i] || (onlyID != "" && s.ID != onlyID) {
+				if onlyID != "" && s.ID != onlyID {
+					continue
+				}
+				allUnchangedAndIndexed = false
+				break
+			}
+			if len(e.sourceChannels[s.ID]) == 0 {
+				allUnchangedAndIndexed = false
+				break
+			}
+		}
+		e.mu.RUnlock()
+		if allUnchangedAndIndexed {
+			log.Printf("[iptv-proxy] EPG sources unchanged compared to online version, skipped re-parsing")
+			return
+		}
+	}
 
 	newProgMap := make(map[string][]EPGProgram)
 	newChannels := make(map[string]EPGChannel)
@@ -1249,11 +1729,15 @@ func (e *EPGEnricher) refreshSources(force bool, onlyID string) {
 		}
 		e.updateSourceStatus(s.ID, cCount, pCount, errMsg, downloaded[idx])
 		finalStage := "done"
+		if skippedCache[idx] {
+			finalStage = "skipped"
+		}
 		if errParse != nil && cCount == 0 && pCount == 0 {
 			finalStage = "error"
 		}
 		e.setSourceProgress(s.ID, EPGSourceProgress{
 			Stage:      finalStage,
+			Skipped:    skippedCache[idx],
 			Channels:   cCount,
 			Programs:   pCount,
 			BytesRead:  totalBytes,

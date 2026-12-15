@@ -270,12 +270,18 @@ func (c *Config) forwardStreamRequest(ctx *gin.Context, client *http.Client, ori
 		}
 	}
 	if !isProxyError(err) && len(backupURLs) > 1 {
+		const maxFailoverAttempts = 3
+		attempts := 0
 		currentHost := req.URL.Host
 		for _, bURL := range backupURLs {
+			if ctx.Request.Context().Err() != nil || attempts >= maxFailoverAttempts {
+				break
+			}
 			parsedBackup, errP := url.Parse(bURL)
 			if errP != nil || parsedBackup.Host == currentHost {
 				continue
 			}
+			attempts++
 
 			backupReq := req.Clone(ctx.Request.Context())
 			backupReq.URL.Scheme = parsedBackup.Scheme
