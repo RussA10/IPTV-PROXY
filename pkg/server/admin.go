@@ -1396,8 +1396,9 @@ func (c *Config) adminGetEPGSources(ctx *gin.Context) {
 		})
 		return
 	}
+	c.epgEnricher.CheckWebUpdatesIfStale()
 	ctx.JSON(http.StatusOK, gin.H{
-		"sources":       c.epgEnricher.GetSources(),
+		"sources":       c.epgEnricher.GetSourcesWithStats(),
 		"presets":       BuiltInEPGPresets,
 		"is_refreshing": c.epgEnricher.IsRefreshing(),
 		"progress":      c.epgEnricher.GetSourceProgress(),
@@ -1456,6 +1457,10 @@ func (c *Config) adminRefreshEPGSources(ctx *gin.Context) {
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "EPG enricher not initialized"})
 		return
 	}
+	if c.epgEnricher.IsRefreshing() {
+		ctx.JSON(http.StatusConflict, gin.H{"error": "An EPG refresh is already in progress, please wait for it to finish."})
+		return
+	}
 	force := ctx.Query("force") == "true" || ctx.Query("force") == "1"
 	go c.epgEnricher.RefreshAll(force)
 	ctx.JSON(http.StatusOK, gin.H{
@@ -1467,6 +1472,10 @@ func (c *Config) adminRefreshEPGSources(ctx *gin.Context) {
 func (c *Config) adminRefreshEPGSource(ctx *gin.Context) {
 	if c.epgEnricher == nil {
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "EPG enricher not initialized"})
+		return
+	}
+	if c.epgEnricher.IsRefreshing() {
+		ctx.JSON(http.StatusConflict, gin.H{"error": "An EPG refresh is already in progress, please wait for it to finish."})
 		return
 	}
 	go c.epgEnricher.RefreshSource(ctx.Param("id"))
@@ -1532,6 +1541,9 @@ func slimLiveStreamsFromPayload(raw []byte) ([]byte, bool) {
 }
 
 func (c *Config) adminGetEPGLiveStreams(ctx *gin.Context) {
+	if !c.IsFullLiveCatalogLoaded() {
+		c.EnsureLiveStreamMetadataLoaded()
+	}
 	const slimCacheKey = "admin_epg_live_streams"
 	q := url.Values{}
 	fullCacheKey, cacheable := c.metadataCacheKey("get_live_streams", q)
@@ -1632,8 +1644,7 @@ func (c *Config) adminGetEPGProgramme(ctx *gin.Context) {
 		programmes = ApplyOffsetToPrograms(programmes, offsetMin)
 	}
 	now := time.Now()
-	windowed := make([]EPGProgram, 0, len(programmes))
-	upcoming := make([]EPGProgram, 0, 5)
+	upcoming := make([]EPGProgram, 0, len(programmes))
 	var current, next *EPGProgram
 	for i := range programmes {
 		programme := programmes[i]
@@ -1646,16 +1657,14 @@ func (c *Config) adminGetEPGProgramme(ctx *gin.Context) {
 				pCopy := programme
 				next = &pCopy
 			}
-			if len(upcoming) < 5 {
-				upcoming = append(upcoming, programme)
-			}
+			upcoming = append(upcoming, programme)
 		}
-		if !programme.End.After(windowStart) || !programme.Start.Before(windowEnd) {
-			continue
-		}
-		windowed = append(windowed, programme)
 	}
-	ctx.JSON(http.StatusOK, gin.H{"current": current, "next": next, "upcoming": upcoming, "programmes": windowed, "from": windowStart, "to": windowEnd, "hours": windowHours, "offset_minutes": offsetMin})
+	if next == nil && current == nil && len(programmes) > 0 {
+		pCopy := programmes[len(programmes)-1]
+		next = &pCopy
+	}
+	ctx.JSON(http.StatusOK, gin.H{"current": current, "next": next, "upcoming": upcoming, "programmes": programmes, "from": windowStart, "to": windowEnd, "hours": windowHours, "offset_minutes": offsetMin})
 }
 
 func (c *Config) adminSearchEPGProgrammes(ctx *gin.Context) {

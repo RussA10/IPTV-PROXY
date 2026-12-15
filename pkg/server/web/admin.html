@@ -756,7 +756,10 @@
             display: none;
         }
 
-        #backupServersDetails > summary .details-summary-hint > button,
+        #backupServersDetails > summary {
+            cursor: default;
+        }
+
         .backup-provider-details > summary .details-summary-hint > button {
             margin-right: 16px;
         }
@@ -806,19 +809,17 @@
         }
 
         .backup-server-table th:nth-child(1),
-        .backup-server-table td:nth-child(1) { width: 20%; }
+        .backup-server-table td:nth-child(1) { width: 24%; }
         .backup-server-table th:nth-child(2),
-        .backup-server-table td:nth-child(2) { width: 9%; }
-        .backup-server-table th:nth-child(3),
-        .backup-server-table td:nth-child(3) {
-            width: 13%;
-            min-width: 130px;
+        .backup-server-table td:nth-child(2) {
+            width: 14%;
+            min-width: 120px;
             white-space: nowrap;
         }
+        .backup-server-table th:nth-child(3),
+        .backup-server-table td:nth-child(3) { width: 37%; }
         .backup-server-table th:nth-child(4),
-        .backup-server-table td:nth-child(4) { width: 33%; }
-        .backup-server-table th:nth-child(5),
-        .backup-server-table td:nth-child(5) { width: 25%; }
+        .backup-server-table td:nth-child(4) { width: 25%; }
 
         .backup-server-latency {
             display: inline-flex;
@@ -832,11 +833,14 @@
         }
 
         .backup-test-progress {
+            position: sticky;
+            top: 8px;
+            z-index: 15;
             margin-bottom: var(--space-3);
             padding: 12px 14px;
             border-radius: var(--radius-md);
             background: var(--bg-inset);
-            box-shadow: var(--shadow-inset);
+            box-shadow: var(--shadow-raised-sm);
             border: 1px solid var(--border-subtle);
         }
 
@@ -1038,10 +1042,15 @@
             gap: 6px;
         }
 
-        #updateHeaderBtn.update-available {
-            border-color: var(--danger-border);
-            color: var(--danger);
-            box-shadow: 0 0 0 2px var(--danger-soft), var(--shadow-raised-sm);
+        button.status-badge {
+            cursor: pointer;
+            font-family: inherit;
+            transition: all var(--transition-fast);
+        }
+
+        button.status-badge:hover {
+            filter: brightness(1.08);
+            transform: translateY(-1px);
         }
 
         .btn-icon {
@@ -1128,6 +1137,17 @@
 
         input::placeholder, textarea::placeholder {
             color: var(--text-muted);
+        }
+
+        select {
+            appearance: none;
+            -webkit-appearance: none;
+            padding-right: 42px;
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+            background-repeat: no-repeat;
+            background-position: right 14px center;
+            background-size: 16px 16px;
+            cursor: pointer;
         }
 
         select option, select optgroup {
@@ -1572,6 +1592,23 @@
             flex-shrink: 0;
         }
 
+        .user-name-label {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            font-weight: 600;
+            color: var(--text-primary);
+        }
+
+        .user-name-label.is-default {
+            color: var(--success);
+        }
+
+        .user-name-label.is-default .status-dot {
+            background: var(--success);
+            box-shadow: 0 0 8px var(--success);
+        }
+
         .status-badge.online {
             color: var(--success);
             background: var(--success-soft);
@@ -1746,18 +1783,21 @@
             letter-spacing: 0.05em;
         }
 
-        #epgSourcesTable { table-layout: fixed; }
+        #epgSourcesTable { table-layout: fixed; width: 100%; }
         #epgSourcesTable th, #epgSourcesTable td { white-space: nowrap; }
-        #epgSourcesTable th:nth-child(1) { width: 7%; }
-        #epgSourcesTable th:nth-child(2) { width: 24%; }
-        #epgSourcesTable th:nth-child(3) { width: 40%; }
-        #epgSourcesTable th:nth-child(4) { width: 13%; }
-        #epgSourcesTable th:nth-child(5) { width: 10%; }
-        #epgSourcesTable th:nth-child(6) { width: 106px; }
+        #epgSourcesTable .table-action-group { flex-wrap: nowrap; gap: 6px; justify-content: center; }
+        #epgSourcesTable td:nth-child(2) { overflow: hidden; text-overflow: ellipsis; }
         #epgSourcesTable td:nth-child(2) strong { white-space: nowrap; }
-        #epgSourcesTable td:nth-child(2) strong span { font-weight: 400; color: var(--text-secondary); }
-        #epgSourcesTable td:nth-child(3) code { white-space: nowrap; font-size: 11px; }
-        @media (max-width: 980px) {
+        #epgSourcesTable td:nth-child(3) { overflow: hidden; min-width: 0; }
+        #epgSourcesTable td:nth-child(3) code { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+        #epgSourcesTable td:nth-child(5),
+        #epgSourcesTable td:nth-child(6) { font-size: 12px; font-variant-numeric: tabular-nums; }
+        #epgSourcesTable th:last-child,
+        #epgSourcesTable td:last-child { padding-left: 8px; padding-right: 10px; }
+        #epgSourcesTable tbody tr.epg-row-active td:first-child { border-left: 4px solid var(--info); }
+        #epgSourcesTable tbody tr.epg-row-queued { opacity: 0.55; }
+        #epgSourcesTable tbody tr.inline-edit-row td { white-space: normal; }
+        @media (max-width: 1120px) {
             #epgSourcesTable { min-width: 1050px; }
         }
 
@@ -1787,6 +1827,13 @@
         .url-list-table tbody tr td:last-child {
             border-top-right-radius: var(--radius-sm);
             border-bottom-right-radius: var(--radius-sm);
+        }
+
+        .user-inline-edit-grid {
+            display: grid;
+            grid-template-columns: minmax(180px, 1fr) minmax(180px, 1fr) auto auto;
+            gap: var(--space-4) var(--space-6);
+            align-items: start;
         }
 
         .inline-edit-row td {
@@ -2845,8 +2892,7 @@
             }
 
             #saveFiltersBtn {
-                order: -1;
-                margin-right: auto;
+                align-self: flex-start;
             }
 
             .nav-bar {
@@ -2856,41 +2902,41 @@
 
             .tabs-scroll-track {
                 display: grid;
-                grid-template-columns: repeat(6, minmax(0, 1fr));
-                gap: 6px;
+                grid-template-columns: repeat(15, minmax(0, 1fr));
+                gap: 5px;
                 overflow-x: visible;
                 padding: 4px;
             }
 
             .tab {
-                padding: 8px 6px;
-                font-size: var(--text-label);
-                min-height: 54px;
+                padding: 7px 3px;
+                font-size: 0.72rem;
+                min-height: 52px;
                 min-width: 0;
                 width: 100%;
                 flex: initial;
-                column-gap: 5px;
-                row-gap: 5px;
+                column-gap: 3px;
+                row-gap: 4px;
             }
 
             #tab-provider,
             #tab-users,
             #tab-streams,
-            #tab-live,
-            #tab-vod,
-            #tab-series {
-                grid-column: span 2;
-            }
-
             #tab-vpn,
             #tab-logs {
                 grid-column: span 3;
             }
 
+            #tab-live,
+            #tab-vod,
+            #tab-series {
+                grid-column: span 5;
+            }
+
             .tab .badge {
-                font-size: 0.875rem;
-                padding: 3px 10px;
-                min-width: 38px;
+                font-size: 0.78rem;
+                padding: 2px 7px;
+                min-width: 30px;
             }
 
             .nav-divider {
@@ -2904,6 +2950,238 @@
             .tab-content {
                 padding: var(--space-4);
                 border-radius: var(--radius-lg);
+            }
+
+            .backup-server-table {
+                min-width: 0;
+                width: 100%;
+                table-layout: auto;
+                border-spacing: 0;
+            }
+
+            .backup-server-table thead {
+                display: none;
+            }
+
+            .backup-server-table tbody {
+                display: flex;
+                flex-direction: column;
+                gap: 8px;
+            }
+
+            .backup-server-table tbody tr:not(.backup-status-group-row) {
+                display: grid;
+                grid-template-columns: minmax(0, 1fr) auto;
+                gap: 8px 10px;
+                padding: 12px;
+                border-radius: var(--radius-md);
+                align-items: center;
+            }
+
+            .backup-server-table tbody tr.backup-current-server-row {
+                border-left: 4px solid var(--success);
+            }
+
+            .backup-server-table tbody tr.backup-testing-row {
+                border-left: 4px solid var(--info);
+            }
+
+            .backup-server-table tbody tr:not(.backup-status-group-row) td,
+            .backup-server-table tbody tr:not(.backup-status-group-row) td:first-child,
+            .backup-server-table tbody tr:not(.backup-status-group-row) td:last-child {
+                width: auto !important;
+                min-width: 0 !important;
+                padding: 0;
+                border: none;
+                border-radius: 0;
+                white-space: normal;
+            }
+
+            .backup-server-table tbody tr:not(.backup-status-group-row) td:nth-child(1) {
+                grid-column: 1;
+                grid-row: 1;
+            }
+
+            .backup-server-table tbody tr:not(.backup-status-group-row) td:nth-child(1) code {
+                display: inline-block;
+                max-width: 100%;
+                word-break: break-all;
+                font-size: 0.78rem;
+            }
+
+            .backup-server-table tbody tr:not(.backup-status-group-row) td:nth-child(4) {
+                grid-column: 2;
+                grid-row: 1;
+                justify-self: end;
+                text-align: right;
+            }
+
+            .backup-server-table tbody tr:not(.backup-status-group-row) td:nth-child(2) {
+                grid-column: 1 / -1;
+                grid-row: 2;
+                font-size: 0.8rem;
+            }
+
+            .backup-server-table tbody tr:not(.backup-status-group-row) td:nth-child(2):empty {
+                display: none;
+            }
+
+            .backup-server-table tbody tr:not(.backup-status-group-row) td:nth-child(3) {
+                grid-column: 1 / -1;
+                grid-row: 3;
+                font-size: 0.78rem;
+                color: var(--text-secondary);
+                word-break: break-word;
+            }
+
+            .backup-server-table tbody tr.backup-untested-row td:nth-child(2),
+            .backup-server-table tbody tr.backup-untested-row td:nth-child(3) {
+                display: none;
+            }
+
+            .backup-server-table tbody tr.backup-status-group-row,
+            .backup-server-table tbody tr.backup-status-group-row td {
+                display: block;
+                width: 100% !important;
+                padding: 4px 2px !important;
+            }
+
+            .backup-server-actions {
+                gap: 8px;
+            }
+
+            .backup-test-progress {
+                padding: 10px 12px;
+            }
+
+            .backup-test-progress-header {
+                gap: 8px;
+                margin-bottom: 8px;
+            }
+
+            .backup-test-progress-stats {
+                gap: 6px;
+                font-size: 0.78rem;
+            }
+
+            .users-table {
+                min-width: 0;
+                width: 100%;
+                border-spacing: 0;
+            }
+
+            .users-table thead {
+                display: none;
+            }
+
+            .users-table tbody {
+                display: flex;
+                flex-direction: column;
+                gap: 10px;
+            }
+
+            .users-table tbody tr:not(.inline-edit-row) {
+                display: grid;
+                grid-template-columns: minmax(0, 1fr) auto;
+                gap: 10px 12px;
+                padding: 12px;
+                border-radius: var(--radius-md);
+                align-items: center;
+            }
+
+            .users-table tbody tr:not(.inline-edit-row) td,
+            .users-table tbody tr:not(.inline-edit-row) td:first-child,
+            .users-table tbody tr:not(.inline-edit-row) td:last-child {
+                width: auto !important;
+                min-width: 0 !important;
+                padding: 0;
+                border: none;
+                border-radius: 0;
+            }
+
+            .users-table tbody tr:not(.inline-edit-row) td:nth-child(1) {
+                grid-column: 1;
+                grid-row: 1;
+            }
+
+            .users-table tbody tr:not(.inline-edit-row) td:nth-child(1) .status-badge {
+                padding: 5px 12px;
+            }
+
+            .users-table tbody tr:not(.inline-edit-row) td:nth-child(6) {
+                grid-column: 2;
+                grid-row: 1;
+                justify-self: end;
+            }
+
+            .users-table tbody tr:not(.inline-edit-row) td:nth-child(2) {
+                grid-column: 1;
+                grid-row: 2;
+            }
+
+            .users-table tbody tr:not(.inline-edit-row) td:nth-child(2) .readonly-pwd-input {
+                width: 115px;
+                max-width: 100%;
+            }
+
+            .users-table tbody tr:not(.inline-edit-row) td:nth-child(3) {
+                grid-column: 2;
+                grid-row: 2;
+                justify-self: end;
+                text-align: right;
+                font-size: 0.85rem;
+            }
+
+            .users-table tbody tr:not(.inline-edit-row) td:nth-child(4) {
+                grid-column: 1;
+                grid-row: 3;
+            }
+
+            .users-table tbody tr:not(.inline-edit-row) td:nth-child(7) {
+                grid-column: 2;
+                grid-row: 3;
+                justify-self: end;
+                text-align: right;
+            }
+
+            .users-table tbody tr:not(.inline-edit-row) td:nth-child(5) {
+                grid-column: 1 / -1;
+                grid-row: 4;
+                font-size: 0.76rem;
+                color: var(--text-secondary);
+            }
+
+            .users-table tbody tr:not(.inline-edit-row) td:nth-child(5)::before {
+                content: 'Last log: ';
+                opacity: 0.8;
+            }
+
+            .users-table .table-action-group {
+                gap: 6px;
+                flex-wrap: wrap;
+                justify-content: flex-end;
+            }
+
+            .users-table tbody tr.inline-edit-row,
+            .users-table tbody tr.inline-edit-row td {
+                display: block;
+                width: 100% !important;
+            }
+
+            #usersTab .section-title {
+                font-size: clamp(0.9rem, 3.8vw, 1.1rem);
+                flex-wrap: nowrap;
+                white-space: nowrap;
+            }
+
+            .user-inline-edit-grid {
+                grid-template-columns: 1fr 1fr;
+                gap: var(--space-4);
+            }
+
+            .user-inline-edit-grid .form-group:nth-child(1),
+            .user-inline-edit-grid .form-group:nth-child(2) {
+                grid-column: 1 / -1;
             }
 
             .form-grid {
@@ -3015,47 +3293,30 @@
         </div>
         <div class="header-actions">
             <div class="header-actions-primary">
-                <div id="statusBadge" class="status-badge loading">
+                <button type="button" id="statusBadge" class="status-badge loading" onclick="openUpdateModal()" title="Check for updates from GitHub">
                     <span class="status-dot"></span>
                     <span id="statusText">Checking...</span>
-                </div>
+                </button>
 
                 <!-- Global Theme Switcher (Single Source of Truth) -->
                 <div class="theme-switcher" id="themeSwitcher" role="group" aria-label="Theme mode">
-                    <button type="button" class="theme-btn" data-theme-choice="light" onclick="ThemeManager.setMode('light')" title="Light Mode">
+                    <button type="button" class="theme-btn" data-theme-choice="light" onclick="ThemeManager.setMode('light')" title="Light Mode" aria-label="Light Mode">
                         <i data-icon="sun" data-size="14"></i>
-                        <span>Light</span>
                     </button>
-                    <button type="button" class="theme-btn" data-theme-choice="dark" onclick="ThemeManager.setMode('dark')" title="Dark Mode">
+                    <button type="button" class="theme-btn" data-theme-choice="dark" onclick="ThemeManager.setMode('dark')" title="Dark Mode" aria-label="Dark Mode">
                         <i data-icon="moon" data-size="14"></i>
-                        <span>Dark</span>
-                    </button>
-                    <button type="button" class="theme-btn" data-theme-choice="system" onclick="ThemeManager.setMode('system')" title="Match System Theme">
-                        <i data-icon="monitor" data-size="14"></i>
-                        <span>Auto</span>
-                    </button>
-                </div>
-            </div>
-
-            <div class="header-actions-secondary">
-                <div class="header-utility-btns">
-                    <button type="button" class="btn btn-secondary btn-sm" id="updateHeaderBtn" onclick="openUpdateModal()" title="Check for updates from GitHub">
-                        <i data-icon="arrow-up-circle" data-size="15"></i>
-                        <span>Updates</span>
-                        <span id="updateHeaderBadge" class="badge" style="display:none;"></span>
-                    </button>
-
-                    <button type="button" class="btn btn-secondary btn-sm" onclick="reloadAll()" title="Reload data from server">
-                        <i data-icon="refresh-cw" data-size="15"></i>
-                        <span>Refresh</span>
                     </button>
                 </div>
 
-                <button type="button" class="btn btn-sm" id="saveFiltersBtn" onclick="saveFilters()" style="display: none;">
-                    <i data-icon="save" data-size="15"></i>
-                    <span>Save Filters</span>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="reloadAll()" title="Reload data from server" aria-label="Refresh">
+                    <i data-icon="refresh-cw" data-size="15"></i>
                 </button>
             </div>
+
+            <button type="button" class="btn btn-sm" id="saveFiltersBtn" onclick="saveFilters()" style="display: none;">
+                <i data-icon="save" data-size="15"></i>
+                <span>Save Filters</span>
+            </button>
         </div>
     </header>
 
@@ -3079,7 +3340,7 @@
             </button>
             <button type="button" class="tab" id="tab-vpn" onclick="switchTab('vpn')">
                 <span class="tab-icon"><i data-icon="shield" data-size="16"></i></span>
-                <span class="tab-title">VPN / Proxy</span>
+                <span class="tab-title">VPN</span>
                 <span class="badge" id="vpnBadge">OFF</span>
             </button>
             <button type="button" class="tab" id="tab-logs" onclick="switchTab('logs')">
@@ -3164,7 +3425,7 @@
         </details>
 
         <details class="neu-details" id="backupServersDetails" open>
-            <summary>
+            <summary onclick="event.preventDefault();">
                 <span class="details-summary-left">
                     <i data-icon="server" data-size="17" class="icon-accent"></i>
                     <span>Backup Servers</span>
@@ -3173,10 +3434,8 @@
                 <span class="details-summary-hint">
                     <button type="button" class="btn btn-test btn-sm" id="testAllBtn" onclick="event.preventDefault(); event.stopPropagation(); testAllProviders()">
                         <i data-icon="activity" data-size="14"></i>
-                        <span>Test All Providers</span>
+                        <span>Test Backups</span>
                     </button>
-                    <span>Details</span>
-                    <i data-icon="chevron-down" data-size="14"></i>
                 </span>
             </summary>
             <div class="details-body">
@@ -3268,18 +3527,27 @@
 
             <div class="table-responsive" style="margin-bottom: var(--space-4);">
                 <table class="url-list-table" id="epgSourcesTable">
+                    <colgroup>
+                        <col style="width:38px;">
+                        <col style="width:17%;">
+                        <col>
+                        <col style="width:110px;">
+                        <col style="width:94px;">
+                        <col style="width:94px;">
+                        <col style="width:154px;">
+                    </colgroup>
                     <thead>
                         <tr>
-                            <th style="width:58px;">Active</th>
-                            <th style="width:24%;">Source Name</th>
-                            <th style="width:40%;">XMLTV URL (.xml / .xml.gz)</th>
-                            <th style="width:132px;">Indexed Content</th>
-                            <th style="width:145px;">Last Updated</th>
-                            <th style="width:104px; text-align:center;">Action</th>
+                            <th colspan="2">Source Name</th>
+                            <th>XMLTV URL (.xml / .xml.gz)</th>
+                            <th>Content</th>
+                            <th>Web Update</th>
+                            <th>Last Updated</th>
+                            <th style="text-align:center;">Action</th>
                         </tr>
                     </thead>
                     <tbody id="epgSourcesTableBody">
-                        <tr><td colspan="6" style="text-align:center; color:var(--text-secondary); padding:16px;">Loading EPG sources...</td></tr>
+                        <tr><td colspan="7" style="text-align:center; color:var(--text-secondary); padding:16px;">Loading EPG sources...</td></tr>
                     </tbody>
                 </table>
             </div>
@@ -3532,8 +3800,8 @@
         <div class="section-header" style="margin-bottom: var(--space-4);">
             <div>
                 <h2 class="section-title">
-                    <i data-icon="tv" data-size="20" class="icon-accent"></i>
-                    <span>IPTV Player Accounts (TiviMate / Televizo / Apps)</span>
+                    <i data-icon="tv" data-size="20" class="icon-accent" style="flex-shrink:0;"></i>
+                    <span>IPTV Player Accounts <span style="font-weight:400; font-size:0.75em; color:var(--text-secondary);">(TiviMate / Televizo / Apps)</span></span>
                 </h2>
                 <p class="subtitle">Credentials given to users and devices to stream through this proxy with concurrent connection limits.</p>
             </div>
@@ -4573,7 +4841,7 @@
             root.setAttribute('data-theme', resolved);
             root.setAttribute('data-theme-mode', safeMode);
             root.style.colorScheme = resolved;
-            syncControls(safeMode);
+            syncControls(resolved);
             return resolved;
         }
 
@@ -4899,7 +5167,7 @@
             });
 
             const testButtonId = `testProviderBackupsBtn-${idx}`;
-            let rows = '<tr><td colspan="5" class="subtitle">No backup servers configured.</td></tr>';
+            let rows = '<tr><td colspan="4" class="subtitle">No backup servers configured.</td></tr>';
             if (rawServers.length) {
                 if (isTestingProvider) {
                     const testingList = [];
@@ -4921,7 +5189,7 @@
                     ].filter(sec => sec.list.length > 0);
 
                     rows = queueSections.map(sec => `
-                        <tr class="backup-status-group-row"><td colspan="5"><span class="badge ${sec.badgeClass}">${escapeHtml(sec.title)}</span> <span class="subtitle">${sec.list.length} server${sec.list.length === 1 ? '' : 's'}${sec.note || ''}</span></td></tr>
+                        <tr class="backup-status-group-row"><td colspan="4"><span class="badge ${sec.badgeClass}">${escapeHtml(sec.title)}</span> <span class="subtitle">${sec.list.length} server${sec.list.length === 1 ? '' : 's'}${sec.note || ''}</span></td></tr>
                         ${sec.list.map(server => renderBackupServerRow(server, idx)).join('')}
                     `).join('');
                 } else if (state.backupTestsRun[providerId]) {
@@ -4944,7 +5212,7 @@
                         return rank(a) - rank(b) || a.localeCompare(b, undefined, { sensitivity: 'base' });
                     });
                     rows = groupNames.map(group => `
-                        <tr class="backup-status-group-row"><td colspan="5"><span class="badge ${group === 'Current Server' || group === 'Status Online' ? 'badge-green' : group === 'Status Offline' ? 'badge-danger' : ''}">${escapeHtml(group)}</span>${group === 'Current Server' ? '' : ` <span class="subtitle">${groupedServers.get(group).length} server${groupedServers.get(group).length === 1 ? '' : 's'}</span>`}</td></tr>
+                        <tr class="backup-status-group-row"><td colspan="4"><span class="badge ${group === 'Current Server' || group === 'Status Online' ? 'badge-green' : group === 'Status Offline' ? 'badge-danger' : ''}">${escapeHtml(group)}</span>${group === 'Current Server' ? '' : ` <span class="subtitle">${groupedServers.get(group).length} server${groupedServers.get(group).length === 1 ? '' : 's'}</span>`}</td></tr>
                         ${groupedServers.get(group).map(server => renderBackupServerRow(server, idx)).join('')}
                     `).join('');
                 } else {
@@ -4960,10 +5228,6 @@
                             <span class="badge">${backups.length} Backup${backups.length === 1 ? '' : 's'}</span>
                         </span>
                         <span class="details-summary-hint">
-                            <button type="button" class="btn btn-test btn-sm" id="${testButtonId}" ${(rawServers.length || activeURL) && !running ? '' : 'disabled'} onclick="event.preventDefault(); event.stopPropagation(); testProviderBackups(${idx})">
-                                <i data-icon="activity" data-size="14"></i>
-                                <span>Test Provider Backups</span>
-                            </button>
                             <span>Details</span>
                             <i data-icon="chevron-down" data-size="14"></i>
                         </span>
@@ -4974,7 +5238,6 @@
                                 <thead>
                                     <tr>
                                         <th>Server URL</th>
-                                        <th>Status</th>
                                         <th>Speed / Latency</th>
                                         <th>Account Details</th>
                                         <th style="text-align:right;">Actions</th>
@@ -5006,14 +5269,7 @@
         const isTesting = state.backupTestState.testingKeys.has(key);
         const isQueued = state.backupTestState.queuedKeys.has(key);
         const result = backup.test;
-        const status = isTesting
-            ? '<span class="url-pill info"><span class="spinner" style="width:11px;height:11px;border-width:2px;"></span> Testing...</span>'
-            : isQueued
-                ? '<span class="url-pill">Queued</span>'
-                : result
-                    ? `<span class="url-pill ${result.online ? 'online' : 'offline'}">${result.online ? 'Online' : 'Offline'}</span>`
-                    : '<span class="url-pill">Untested</span>';
-        let speed = isTesting ? '<span class="subtitle">Measuring...</span>' : isQueued ? '<span class="subtitle">Waiting</span>' : 'Unknown';
+        let speed = (isTesting || isQueued) ? '' : 'Unknown';
         if (!isTesting && !isQueued && result && result.latency_ms > 0) {
             const latencyColor = !result.online || result.latency_ms > 900
                 ? 'var(--danger)'
@@ -5032,20 +5288,20 @@
             : (isTesting ? 'Checking connection...' : isQueued ? 'In queue' : 'Unknown');
         const actions = backup.isDefault ? '' : `
             <div class="backup-server-actions">
-                <button type="button" class="btn btn-test btn-sm" onclick="joinServer('${escapeHtml(escapeJs(backup.url))}', '${escapeHtml(escapeJs(backup.providerId))}')">${icon('zap', 13)} Switch / Join</button>
-                <button type="button" class="btn btn-danger btn-sm" onclick="deleteBackupServer(${providerIdx}, '${escapeHtml(escapeJs(backup.url))}', this)">${icon('trash-2', 14)} Delete</button>
+                <button type="button" class="btn btn-test btn-sm" onclick="joinServer('${escapeHtml(escapeJs(backup.url))}', '${escapeHtml(escapeJs(backup.providerId))}')">${icon('zap', 13)} Switch</button>
+                <button type="button" class="btn btn-danger btn-sm" onclick="deleteBackupServer(${providerIdx}, '${escapeHtml(escapeJs(backup.url))}', this)" title="Delete" aria-label="Delete">${icon('trash-2', 14)}</button>
             </div>
         `;
 
         const rowClasses = [
             backup.isDefault ? 'backup-current-server-row' : '',
-            isTesting ? 'backup-testing-row' : ''
+            isTesting ? 'backup-testing-row' : '',
+            (!isTesting && !isQueued && !result) ? 'backup-untested-row' : ''
         ].filter(Boolean).join(' ');
 
         return `
             <tr class="${rowClasses}">
                 <td><code>${escapeHtml(backup.url)}</code></td>
-                <td>${status}</td>
                 <td>${speed}</td>
                 <td>${escapeHtml(accountDetails)}</td>
                 <td style="text-align:right; white-space:nowrap;">${actions}</td>
@@ -5976,7 +6232,7 @@
                                 <span class="group-toggle-arrow">${icon('chevron-down', 14)}</span>
                                 ${displayIcon}
                                 <span class="group-header-name">${escapeHtml(gName)}</span>
-                                <span class="group-header-badge">${groupItems.length} channels</span>
+                                <span class="group-header-badge">${groupItems.length} ${type === 'live' ? 'channels' : (groupItems.length === 1 ? 'category' : 'categories')}</span>
                                 <span class="group-header-ratio" id="groupRatio_${type}_${cleanId}">${checkedCount} / ${groupItems.length}</span>
                             </div>
                             <div class="group-header-actions" onclick="event.stopPropagation()">
@@ -6328,11 +6584,37 @@
         }
     }
 
-    function updateStatusBadge(status, text) {
+    let headerConnectionStatus = 'loading';
+    let headerConnectionText = 'Checking...';
+    let headerUpdateAvailable = false;
+    let headerUpdateTitle = 'Check for updates from GitHub';
+
+    function renderHeaderStatusBadge() {
         const badge = document.getElementById('statusBadge');
         const textElem = document.getElementById('statusText');
-        if (badge) badge.className = 'status-badge ' + status;
-        if (textElem) textElem.innerText = text;
+        if (!badge || !textElem) return;
+
+        badge.title = headerUpdateTitle;
+
+        if (headerConnectionStatus !== 'online') {
+            badge.className = 'status-badge ' + headerConnectionStatus;
+            textElem.innerText = headerConnectionText;
+            return;
+        }
+
+        if (headerUpdateAvailable) {
+            badge.className = 'status-badge error';
+            textElem.innerText = 'Update available';
+        } else {
+            badge.className = 'status-badge online';
+            textElem.innerText = headerConnectionText || 'Connected';
+        }
+    }
+
+    function updateStatusBadge(status, text) {
+        headerConnectionStatus = status;
+        headerConnectionText = text;
+        renderHeaderStatusBadge();
     }
 
     let toastTimer = null;
@@ -6492,14 +6774,15 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
 
         let tableHtml = `
             <div class="table-responsive">
-                <table class="url-list-table">
+                <table class="url-list-table users-table">
                     <thead>
                         <tr>
-                            <th>Username &amp; Role</th>
+                            <th>User</th>
                             <th>Password</th>
-                            <th>Max Limit</th>
-                            <th>Active Conns</th>
-                            <th>Account Status</th>
+                            <th>Limit</th>
+                            <th>Connections</th>
+                            <th>Last Log</th>
+                            <th>Status</th>
                             <th style="text-align:right;">Actions</th>
                         </tr>
                     </thead>
@@ -6523,9 +6806,9 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
             tableHtml += `
                 <tr id="userRow_${idx}">
                     <td>
-                        <strong style="color:var(--text-primary);">${escapeHtml(u.username)}</strong>
-                        ${isDefault ? '<span class="url-pill active" style="margin-left:8px;">Default Admin</span>' : ''}
-                        <small style="display:block; color:var(--text-secondary); margin-top:2px;">Last log: ${formatLastLogin(u.last_login)}</small>
+                        ${isDefault
+                            ? `<span class="user-name-label is-default" title="Default Admin"><span class="status-dot"></span><span>${escapeHtml(u.username)}</span></span>`
+                            : `<span class="user-name-label">${escapeHtml(u.username)}</span>`}
                     </td>
                     <td>
                         <div style="display:inline-flex; align-items:center; gap:6px;">
@@ -6535,6 +6818,7 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
                     </td>
                     <td>${limitText}</td>
                     <td>${activeBadge}</td>
+                    <td style="color:var(--text-secondary); font-size:0.85em; white-space:nowrap;">${formatLastLogin(u.last_login)}</td>
                     <td>
                         <label class="switch-toggle">
                             <input type="checkbox" ${isEnabled ? 'checked' : ''} onchange="toggleUserEnabled(${idx})">
@@ -6545,26 +6829,20 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
                     </td>
                     <td style="text-align:right; white-space:nowrap;">
                         <div class="table-action-group">
-                            <button type="button" class="btn btn-secondary btn-sm" onclick="copyUserSetup('${escapeJs(u.username)}', '${escapeJs(u.password)}')" title="Copy Xtream credentials & M3U playlist URLs">${icon('copy', 14)} <span>Copy Setup</span></button>
-                            <button type="button" class="btn btn-secondary btn-sm" onclick="toggleUserInlineEdit(${idx})">${icon('pencil', 14)} <span>Edit</span></button>
-                            <button type="button" class="btn btn-danger btn-sm" onclick="deleteUser('${escapeJs(u.id)}', '${escapeJs(u.username)}')" title="Delete user">${icon('trash-2', 14)}</button>
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="toggleUserInlineEdit(${idx})" title="Edit user" aria-label="Edit">${icon('pencil', 14)}</button>
+                            <button type="button" class="btn btn-danger btn-sm" onclick="deleteUser('${escapeJs(u.id)}', '${escapeJs(u.username)}')" title="Delete user" aria-label="Delete">${icon('trash-2', 14)}</button>
                         </div>
                     </td>
                 </tr>
                 <tr id="userInlineEditRow_${idx}" class="inline-edit-row" style="display:none;">
-                    <td colspan="6">
+                    <td colspan="7">
                         <div class="inline-edit-card">
                             <div class="section-header" style="margin-bottom:var(--space-4);">
-                                <div style="font-weight:600; color:var(--text-primary); display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                                    ${icon('pencil', 15, 'icon-accent')}
-                                    <span>Edit User Account:</span>
-                                    <span class="mono" style="color:var(--color-primary-text);">${escapeHtml(u.username)}</span>
-                                    ${isDefault ? '<span class="url-pill active">Default Admin</span>' : ''}
-                                </div>
+                                <div>${isDefault ? '<span class="url-pill active">Default Admin</span>' : ''}</div>
                                 <button type="button" class="modal-close" onclick="toggleUserInlineEdit(${idx}, false)" title="Close">${icon('x', 15)}</button>
                             </div>
                             <form onsubmit="event.preventDefault(); saveUserInline(${idx});">
-                                <div class="form-grid-auto">
+                                <div class="user-inline-edit-grid">
                                     <div class="form-group">
                                         <label for="inlineUser_${idx}">Username</label>
                                         <input type="text" id="inlineUser_${idx}" value="${escapeHtml(u.username)}" required>
@@ -6577,18 +6855,20 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
                                         </div>
                                     </div>
                                     <div class="form-group">
-                                        <label for="inlineMax_${idx}">
-                                            <span>Max Streams</span>
-                                            <span class="help-text">(0 = Unlimited)</span>
-                                        </label>
-                                        <input type="number" id="inlineMax_${idx}" min="0" max="100" value="${u.max_connections !== undefined ? u.max_connections : 0}" required>
+                                        <label for="inlineMax_${idx}">Max Streams</label>
+                                        <div style="min-height:42px; display:flex; align-items:center;">
+                                            <label class="switch-toggle">
+                                                <input type="checkbox" id="inlineMax_${idx}" ${isUnlimited ? 'checked' : ''} onchange="const lbl=this.nextElementSibling; lbl.textContent=this.checked?'Unlimited':'1'; lbl.style.color=this.checked?'var(--info)':'var(--text-primary)';">
+                                                <span style="font-weight:600; color:${isUnlimited ? 'var(--info)' : 'var(--text-primary)'};">${isUnlimited ? 'Unlimited' : '1'}</span>
+                                            </label>
+                                        </div>
                                     </div>
                                     <div class="form-group">
-                                        <label>Account Status</label>
-                                        <div class="neu-inset-box" style="padding:9px 14px;">
+                                        <label for="inlineEnabled_${idx}">Account Status</label>
+                                        <div style="min-height:42px; display:flex; align-items:center;">
                                             <label class="switch-toggle">
-                                                <input type="checkbox" id="inlineEnabled_${idx}" ${isEnabled ? 'checked' : ''}>
-                                                <span style="font-weight:600; color:${isEnabled ? 'var(--success)' : 'var(--text-secondary)'};">Active / Enabled</span>
+                                                <input type="checkbox" id="inlineEnabled_${idx}" ${isEnabled ? 'checked' : ''} onchange="const lbl=this.nextElementSibling; lbl.textContent=this.checked?'Enabled':'Disabled'; lbl.style.color=this.checked?'var(--success)':'var(--text-secondary)';">
+                                                <span style="font-weight:600; color:${isEnabled ? 'var(--success)' : 'var(--text-secondary)'};">${isEnabled ? 'Enabled' : 'Disabled'}</span>
                                             </label>
                                         </div>
                                     </div>
@@ -6635,7 +6915,7 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         const u = state.users[idx];
         const username = (document.getElementById(`inlineUser_${idx}`).value || '').trim();
         const password = document.getElementById(`inlinePass_${idx}`).value;
-        const maxConns = parseInt(document.getElementById(`inlineMax_${idx}`).value, 10) || 0;
+        const maxConns = document.getElementById(`inlineMax_${idx}`).checked ? 0 : 1;
         const enabled = document.getElementById(`inlineEnabled_${idx}`).checked;
 
         if (!username) {
@@ -7718,45 +7998,30 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
     }
 
     function updateHeaderBadgeUI(data, notifyIfNew = false) {
-        const badge = document.getElementById('updateHeaderBadge');
-        const btn = document.getElementById('updateHeaderBtn');
-        if (!badge) return;
-
         if (!data || data.check_failed) {
-            badge.style.display = 'none';
-            if (btn) {
-                btn.classList.remove('update-available');
-                btn.title = 'Check for updates from GitHub';
-            }
+            headerUpdateAvailable = false;
+            headerUpdateTitle = 'Check for updates from GitHub';
+            renderHeaderStatusBadge();
             return;
         }
 
         const branch = data.branch || UPDATE_BRANCH;
         if (data.is_up_to_date) {
-            badge.style.display = 'inline-flex';
-            badge.className = 'badge badge-green';
-            badge.textContent = 'Up to date';
-            if (btn) {
-                btn.classList.remove('update-available');
-                btn.title = `Running latest version (${data.current_commit || branch})`;
-            }
+            headerUpdateAvailable = false;
+            headerUpdateTitle = `Running latest version (${data.current_commit || branch})`;
         } else if (data.behind_count > 0 || !data.is_up_to_date) {
             const count = data.behind_count || 1;
-            badge.style.display = 'inline-flex';
-            badge.className = 'badge badge-danger';
-            badge.textContent = `${count} new`;
-            if (btn) {
-                btn.classList.add('update-available');
-                btn.title = `${count} new update(s) available on GitHub (${data.current_commit || '?'} -> ${data.latest_commit || 'latest'})`;
-            }
+            headerUpdateAvailable = true;
+            headerUpdateTitle = `${count} new update(s) available on GitHub (${data.current_commit || '?'} -> ${data.latest_commit || 'latest'})`;
             if (notifyIfNew && data.latest_commit && lastNotifiedUpdateCommit !== data.latest_commit) {
                 lastNotifiedUpdateCommit = data.latest_commit;
                 showToast(`Update available (${count} new commit${count > 1 ? 's' : ''}: ${data.latest_commit})`, 'info');
             }
         } else {
-            badge.style.display = 'none';
-            if (btn) btn.classList.remove('update-available');
+            headerUpdateAvailable = false;
+            headerUpdateTitle = 'Check for updates from GitHub';
         }
+        renderHeaderStatusBadge();
     }
 
     async function checkVersionStatus() {
@@ -8531,70 +8796,194 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         const sources = state.epgSources || [];
 
         if (sources.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:var(--text-secondary); padding:16px;">No external EPG sources configured. Click a 1-click preset above or add a custom XMLTV URL.</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; color:var(--text-secondary); padding:16px;">No external EPG sources configured. Click a 1-click preset above or add a custom XMLTV URL.</td></tr>`;
             return;
         }
 
-        tbody.innerHTML = sources.map(s => {
+        const formatShortDate = (raw) => {
+            if (!raw || String(raw).startsWith('0001')) return '-';
+            const d = new Date(raw);
+            if (isNaN(d.getTime())) return String(raw);
+            const mm = String(d.getMonth() + 1).padStart(2, '0');
+            const dd = String(d.getDate()).padStart(2, '0');
+            const hh = String(d.getHours()).padStart(2, '0');
+            const min = String(d.getMinutes()).padStart(2, '0');
+            return `${mm}/${dd} ${hh}:${min}`;
+        };
+
+        const renderRow = (s, rowClass = '') => {
             const prog = (state.epgProgress || {})[s.id];
-            const pillStyle = 'width:118px; padding:4px 8px; font-size:11.5px; justify-content:center; text-align:center; box-sizing:border-box; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-variant-numeric:tabular-nums;';
+            const pillStyle = 'width:98px; padding:4px 6px; font-size:11.5px; justify-content:center; text-align:center; box-sizing:border-box; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-variant-numeric:tabular-nums;';
             let countInfo = '';
+            const usedCh = s.used_channels || 0;
+            const totalCh = s.channel_count || 0;
+            const usedLabel = `${usedCh} / ${totalCh}`;
+            const dupTip = s.redundant_with
+                ? ` · ${s.overlap_pct || 100}% covered by "${s.redundant_with}" (safe to remove)`
+                : (usedCh === 0 && totalCh > 0 ? ' · Unused by your active Live TV channels (safe to remove)' : '');
+
             if (state.epgIsRefreshing && prog && (prog.stage === 'parsing' || prog.stage === 'downloading' || prog.stage === 'queued')) {
                 if (prog.stage === 'parsing') {
                     const pct = prog.total_bytes > 0 ? Math.min(100, Math.round((prog.bytes_read || 0) * 100 / prog.total_bytes)) : 0;
                     const pctLabel = prog.total_bytes > 0 ? ` · ${pct}%` : '';
                     countInfo = `
-                        <div style="display:flex; flex-direction:column; gap:4px; width:118px;">
+                        <div style="display:flex; flex-direction:column; gap:4px; width:98px;">
                             <span class="url-pill online" style="${pillStyle}" title="${prog.channels || 0} channels · ${prog.programs || 0} programs">${prog.channels || 0} ch${pctLabel}</span>
-                            <div style="width:118px; height:4px; border-radius:99px; background:var(--bg-inset); overflow:hidden;">
+                            <div style="width:98px; height:4px; border-radius:99px; background:var(--bg-inset); overflow:hidden;">
                                 <div style="height:100%; width:${prog.total_bytes > 0 ? pct : 35}%; background:var(--color-primary); transition:width 0.3s ease;"></div>
                             </div>
                         </div>`;
                 } else if (prog.stage === 'downloading') {
                     countInfo = `
-                        <div style="display:flex; flex-direction:column; gap:4px; width:118px;">
+                        <div style="display:flex; flex-direction:column; gap:4px; width:98px;">
                             <span class="url-pill" style="${pillStyle}">Downloading…</span>
-                            <div style="width:118px; height:4px; border-radius:99px; background:var(--bg-inset); overflow:hidden;">
+                            <div style="width:98px; height:4px; border-radius:99px; background:var(--bg-inset); overflow:hidden;">
                                 <div style="height:100%; width:30%; background:var(--color-primary); opacity:0.65;"></div>
                             </div>
                         </div>`;
                 } else {
                     countInfo = `<span class="url-pill" style="${pillStyle}">Queued…</span>`;
                 }
-            } else if (s.channel_count > 0 || s.program_count > 0) {
-                countInfo = `<span class="url-pill online" style="${pillStyle}" title="${s.program_count} programs">${s.channel_count} channels</span>`;
+            } else if (prog && (prog.stage === 'skipped' || prog.skipped) && (totalCh > 0 || prog.channels > 0)) {
+                const chTotal = totalCh || prog.channels || 0;
+                const prCount = s.program_count || prog.programs || 0;
+                const pillTone = (usedCh === 0 || s.redundant_with) ? 'warning' : 'online';
+                countInfo = `<span class="url-pill ${pillTone}" style="${pillStyle}" title="${usedCh} used of ${chTotal} channels · ${prCount} programs · Cached${escapeHtml(dupTip)}">${usedCh} / ${chTotal}</span>`;
+            } else if (totalCh > 0 || s.program_count > 0) {
+                const pillTone = state.epgIsRefreshing ? 'online' : ((usedCh === 0 || s.redundant_with) ? 'warning' : 'online');
+                const extraTag = state.epgIsRefreshing ? '' : (s.redundant_with ? ' · Dup' : (usedCh === 0 ? ' · Unused' : ''));
+                countInfo = `<span class="url-pill ${pillTone}" style="${pillStyle}" title="${usedCh} used of ${totalCh} channels · ${s.program_count} programs${escapeHtml(dupTip)}">${usedLabel}${extraTag}</span>`;
             } else if (s.last_error) {
                 countInfo = `<span class="url-pill offline" style="${pillStyle}" title="${escapeHtml(s.last_error)}">Error</span>`;
             } else if (!s.enabled) {
                 countInfo = `<span class="url-pill" style="${pillStyle} opacity:0.6;">Disabled</span>`;
             } else if (s.last_updated && !s.last_updated.startsWith('0001')) {
-                countInfo = `<span class="url-pill" style="${pillStyle} opacity:0.75;">0 channels</span>`;
+                countInfo = `<span class="url-pill" style="${pillStyle} opacity:0.75;">0 / 0</span>`;
             } else {
                 countInfo = `<span class="url-pill" style="${pillStyle} opacity:0.75;">Pending</span>`;
             }
 
-            let lastUp = '-';
-            if (s.last_updated && !s.last_updated.startsWith('0001')) {
-                const d = new Date(s.last_updated);
-                lastUp = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' ' + d.toLocaleDateString();
+            const lastUp = formatShortDate(s.last_updated);
+            const webUp = formatShortDate(s.web_last_modified);
+            let isNewerOnline = false;
+            if (s.web_last_modified && s.last_updated && !s.last_updated.startsWith('0001')) {
+                const webTime = Date.parse(s.web_last_modified);
+                const vpsTime = Date.parse(s.last_updated);
+                if (!isNaN(webTime) && !isNaN(vpsTime) && webTime > vpsTime + 60000) {
+                    isNewerOnline = true;
+                }
             }
+            const webCell = isNewerOnline
+                ? `<span style="color:var(--warning); font-weight:600;" title="Newer version available online — click Refresh on this row">${escapeHtml(webUp)}</span>`
+                : `<span style="color:var(--text-secondary);">${escapeHtml(webUp)}</span>`;
+            const refreshBtnClass = isNewerOnline ? 'btn btn-test btn-sm' : 'btn btn-secondary btn-sm';
+            const refreshBtnTitle = isNewerOnline
+                ? 'Online XML is newer than VPS cache — click to refresh this source only'
+                : 'Refresh this XMLTV source only';
+
+            const safeIdJs = escapeJs(s.id);
+            const safeIdHtml = escapeHtml(s.id);
 
             return `
-                <tr>
+                <tr class="${rowClass}">
                     <td>
-                        <input type="checkbox" class="epg-source-cb" ${s.enabled ? 'checked' : ''} onchange="toggleEPGSource('${escapeJs(s.id)}', this.checked)">
+                        <input type="checkbox" class="epg-source-cb" ${s.enabled ? 'checked' : ''} onchange="toggleEPGSource('${safeIdJs}', this.checked)">
                     </td>
-                    <td><strong style="color:var(--text-primary);">${escapeHtml(s.name).replace(/(\s*\([^)]*\))$/, '<span>$1</span>')}</strong></td>
-                    <td><code style="word-break:break-all;">${escapeHtml(s.url)}</code></td>
+                    <td><strong style="color:var(--text-primary);" title="${escapeHtml(s.name)}">${escapeHtml(s.name.replace(/\s*\([^)]*\)\s*$/, ''))}</strong></td>
+                    <td><code title="${escapeHtml(s.url)}">${escapeHtml(s.url)}</code></td>
                     <td>${countInfo}</td>
+                    <td>${webCell}</td>
                     <td><span style="color:var(--text-secondary);">${escapeHtml(lastUp)}</span></td>
                     <td style="text-align:center; white-space:nowrap;">
-                        <button type="button" class="btn btn-secondary btn-sm" onclick="refreshEPGSource('${escapeJs(s.id)}', this)" title="Refresh this XMLTV source only" aria-label="Refresh ${escapeHtml(s.name)}">${icon('refresh-cw', 14)}</button>
-                        <button type="button" class="btn btn-danger btn-sm" onclick="deleteEPGSource('${escapeJs(s.id)}')" title="Delete EPG Source">${icon('trash-2', 14)}</button>
+                        <div class="table-action-group" style="gap:6px; justify-content:center;">
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="toggleEPGSourceInlineEdit('${safeIdJs}')" title="Edit Source Name & XMLTV URL" aria-label="Edit ${escapeHtml(s.name)}">${icon('pencil', 14)}</button>
+                            <button type="button" class="${refreshBtnClass}" onclick="refreshEPGSource('${safeIdJs}', this)" title="${refreshBtnTitle}" aria-label="Refresh ${escapeHtml(s.name)}">${icon('refresh-cw', 14)}</button>
+                            <button type="button" class="btn btn-danger btn-sm" onclick="deleteEPGSource('${safeIdJs}')" title="Delete EPG Source" aria-label="Delete ${escapeHtml(s.name)}">${icon('trash-2', 14)}</button>
+                        </div>
+                    </td>
+                </tr>
+                <tr id="epgSourceInlineEditRow_${safeIdHtml}" class="inline-edit-row" style="display:none;">
+                    <td colspan="7">
+                        <div class="inline-edit-card">
+                            <div class="section-header" style="margin-bottom:var(--space-3);">
+                                <div></div>
+                                <button type="button" class="modal-close" onclick="toggleEPGSourceInlineEdit('${safeIdJs}', false)" title="Close">${icon('x', 15)}</button>
+                            </div>
+                            <form onsubmit="event.preventDefault(); saveEPGSourceInline('${safeIdJs}');">
+                                <div class="form-grid-auto">
+                                    <div class="form-group">
+                                        <label for="epgEditName_${safeIdHtml}">Source Name</label>
+                                        <input type="text" id="epgEditName_${safeIdHtml}" value="${escapeHtml(s.name)}" required>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="epgEditUrl_${safeIdHtml}">XMLTV URL</label>
+                                        <input type="url" id="epgEditUrl_${safeIdHtml}" value="${escapeHtml(s.url)}" required>
+                                    </div>
+                                </div>
+                                <div class="form-actions" style="margin-top:var(--space-3);">
+                                    <button type="button" class="btn btn-secondary btn-sm" onclick="toggleEPGSourceInlineEdit('${safeIdJs}', false)">Cancel</button>
+                                    <button type="submit" class="btn btn-sm">${icon('save', 14)} <span>Save Changes</span></button>
+                                </div>
+                            </form>
+                        </div>
                     </td>
                 </tr>
             `;
-        }).join('');
+        };
+
+        if (state.epgIsRefreshing) {
+            tbody.innerHTML = sources.map(s => {
+                const prog = (state.epgProgress || {})[s.id];
+                let rowClass = '';
+                if (prog && (prog.stage === 'downloading' || prog.stage === 'parsing')) {
+                    rowClass = 'epg-row-active';
+                } else if (prog && prog.stage === 'queued') {
+                    rowClass = 'epg-row-queued';
+                }
+                return renderRow(s, rowClass);
+            }).join('');
+            return;
+        }
+
+        tbody.innerHTML = sources.map(s => renderRow(s)).join('');
+    }
+
+    function toggleEPGSourceInlineEdit(id, force) {
+        const row = document.getElementById(`epgSourceInlineEditRow_${id}`);
+        if (!row) return;
+        const isHidden = row.style.display === 'none' || row.style.display === '';
+        const show = force !== undefined ? force : isHidden;
+        document.querySelectorAll('[id^="epgSourceInlineEditRow_"]').forEach(r => { r.style.display = 'none'; });
+        row.style.display = show ? 'table-row' : 'none';
+    }
+
+    async function saveEPGSourceInline(id) {
+        const nameEl = document.getElementById(`epgEditName_${id}`);
+        const urlEl = document.getElementById(`epgEditUrl_${id}`);
+        if (!nameEl || !urlEl) return;
+        const name = (nameEl.value || '').trim();
+        const url = (urlEl.value || '').trim();
+        if (!name || !url) {
+            showToast('Source Name and XMLTV URL are required', 'warning');
+            return;
+        }
+        const updatedSources = (state.epgSources || []).map(s =>
+            s.id === id ? { ...s, name, url } : s
+        );
+        try {
+            const res = await fetch('/admin/api/epg-sources', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ sources: updatedSources })
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'HTTP ' + res.status);
+            state.epgSources = data.sources || updatedSources;
+            renderEPGSourcesTable();
+            showToast('EPG source updated', 'success');
+        } catch (e) {
+            showToast('Error updating EPG source: ' + e.message, 'error');
+        }
     }
 
     async function addEPGPreset(presetId) {
@@ -8684,6 +9073,20 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
                     clearInterval(epgSourcePollerTimer);
                     epgSourcePollerTimer = null;
                     if (badge) badge.style.display = 'none';
+                    if (!state.epgIsRefreshing) {
+                        const progs = Object.values(state.epgProgress || {});
+                        const skipped = progs.filter(p => p && (p.stage === 'skipped' || p.skipped)).length;
+                        const updated = progs.filter(p => p && p.stage === 'done' && !p.skipped).length;
+                        if (skipped > 0 && updated === 0) {
+                            showToast(`EPG up to date: ${skipped} source${skipped > 1 ? 's' : ''} matched cache (skipped download)`, 'info');
+                        } else if (skipped > 0 && updated > 0) {
+                            showToast(`EPG refresh done: ${updated} updated, ${skipped} unchanged (cached)`, 'success');
+                        } else if (updated > 0) {
+                            showToast(`EPG refresh done: ${updated} source${updated > 1 ? 's' : ''} updated`, 'success');
+                        }
+                        state.epgGuideSchedules = {};
+                        loadEPGMatchReview().catch(() => {});
+                    }
                     if (typeof onDone === 'function') onDone();
                 }
             } catch (_) {
@@ -8702,7 +9105,10 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         if (button) { button.disabled = true; button.title = 'Refreshing this XMLTV source…'; }
         try {
             const response = await fetch(`/admin/api/epg-sources/${encodeURIComponent(id)}/refresh`, { method: 'POST' });
-            if (!response.ok) throw new Error(`Refresh failed (${response.status})`);
+            if (!response.ok) {
+                const errData = await response.json().catch(() => ({}));
+                throw new Error(errData.error || `Refresh failed (${response.status})`);
+            }
             const badge = el('epgRefreshBadge');
             if (badge) { badge.textContent = 'Updating source…'; badge.style.display = 'inline-flex'; }
             state.epgIsRefreshing = true;
@@ -8711,7 +9117,8 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
             });
         } catch (error) {
             console.error('Error refreshing XMLTV source:', error);
-            if (button) button.disabled = false;
+            showToast(error.message || 'Error refreshing XMLTV source', 'warning');
+            if (button) { button.disabled = false; button.title = 'Refresh this XMLTV source only'; }
         }
     }
 
@@ -8724,14 +9131,20 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
             badge.style.display = 'inline-flex';
         }
         try {
-            await fetch('/admin/api/epg-sources/refresh', { method: 'POST' });
+            const response = await fetch('/admin/api/epg-sources/refresh?force=true', { method: 'POST' });
+            if (!response.ok) {
+                const errData = await response.json().catch(() => ({}));
+                throw new Error(errData.error || `Refresh failed (${response.status})`);
+            }
             state.epgIsRefreshing = true;
             startEPGSourcePoller(() => {
                 if (btn) btn.disabled = false;
             });
         } catch (e) {
             console.error('Error refreshing EPG sources:', e);
+            showToast(e.message || 'Error refreshing EPG sources', 'warning');
             if (btn) btn.disabled = false;
+            if (badge) badge.style.display = 'none';
         }
     }
 
@@ -9097,16 +9510,17 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         });
         if (!programmes.length) {
             const loading = !!schedule?._updating || !schedule?._loadedAt;
-            if (!loading && schedule?._next) {
-                const nextProg = schedule._next;
-                const nextDay = new Date(nextProg.start).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
-                const nextTime = `${nextDay} · ${formatEPGTime(nextProg.start)}–${formatEPGTime(nextProg.end)}`;
-                const sourceFile = nextProg.source_file || '';
-                const tooltip = `Upcoming: ${nextProg.title} · ${nextTime}${nextProg.source_url ? ` · ${nextProg.source_url}` : ''}`;
-                return `<div class="epg-tv-timeline"><div class="epg-tv-program-block epg-tv-program-empty upcoming-epg" title="${escapeHtml(tooltip)}"><strong>Upcoming: ${escapeHtml(nextProg.title)}</strong><small>${escapeHtml(nextTime)}</small>${sourceFile ? `<small class="epg-tv-source-file">${escapeHtml(sourceFile)}</small>` : ''}</div>${nowMarkerHtml}</div>`;
+            const fallbackProg = !loading ? (schedule?._next || (schedule && schedule.length ? schedule[0] : null)) : null;
+            if (fallbackProg) {
+                const nextDay = new Date(fallbackProg.start).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+                const nextTime = `${nextDay} · ${formatEPGTime(fallbackProg.start)}–${formatEPGTime(fallbackProg.end)}`;
+                const sourceFile = fallbackProg.source_file || '';
+                const prefix = new Date(fallbackProg.end).getTime() <= now ? 'Latest' : 'Upcoming';
+                const tooltip = `${prefix}: ${fallbackProg.title} · ${nextTime}${fallbackProg.source_url ? ` · ${fallbackProg.source_url}` : ''}`;
+                return `<div class="epg-tv-timeline"><div class="epg-tv-program-block epg-tv-program-empty upcoming-epg" title="${escapeHtml(tooltip)}"><strong>${prefix}: ${escapeHtml(fallbackProg.title)}</strong><small>${escapeHtml(nextTime)}</small>${sourceFile ? `<small class="epg-tv-source-file">${escapeHtml(sourceFile)}</small>` : ''}</div>${nowMarkerHtml}</div>`;
             }
             const title = loading ? 'UPDATING XMLTV GUIDE…' : 'NO XMLTV INFORMATION';
-            const subtitle = loading ? 'Loading current and upcoming programmes' : `No programme found in this ${EPG_GUIDE_HOURS}-hour window`;
+            const subtitle = loading ? 'Loading current and upcoming programmes' : 'No XMLTV programme found in cache';
             return `<div class="epg-tv-timeline"><div class="epg-tv-program-block epg-tv-program-empty ${loading ? 'loading-epg' : 'no-epg'}"><strong>${title}</strong><small>${subtitle}</small></div>${nowMarkerHtml}</div>`;
         }
         const blocks = programmes.map(program => {
@@ -9526,11 +9940,13 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
             renderEPGMatchReview();
             renderEPGProviderTVGuide();
             state.epgMatchReviewLoaded = true;
+            loadEPGSources().catch(() => {});
             if (!state.epgSourceOptions.length) {
                 if (status) status.textContent = `${state.epgLiveStreams.length} provider channels · waiting for the XMLTV index…`;
                 pollEPGMatchReviewIndex();
+            } else {
+                if (status) status.textContent = `${state.epgLiveStreams.length} provider channels · ${state.epgCatalog.length} XMLTV channels indexed`;
             }
-            if (status) status.textContent = `${state.epgLiveStreams.length} provider channels · ${state.epgCatalog.length} XMLTV channels indexed`;
         } catch (error) {
             if (status) status.textContent = `Unable to load matching data: ${error.message}`;
             console.error('Error loading EPG match review:', error);
@@ -9542,7 +9958,11 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
     function pollEPGMatchReviewIndex() {
         if (epgReviewIndexPoller) return;
         let attempts = 0;
+        let idleChecks = 0;
+        let inFlight = false;
         epgReviewIndexPoller = setInterval(async () => {
+            if (inFlight) return;
+            inFlight = true;
             attempts++;
             try {
                 const sourcesResponse = await fetch('/admin/api/epg-sources');
@@ -9551,6 +9971,7 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
                     if (attempts > 60) { clearInterval(epgReviewIndexPoller); epgReviewIndexPoller = null; }
                     return;
                 }
+                idleChecks++;
                 const optionsResponse = await fetch('/admin/api/epg-channel-options');
                 if (!optionsResponse.ok) throw new Error('XMLTV index is not ready');
                 const optionsData = await optionsResponse.json();
@@ -9559,11 +9980,14 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
                 if (!state.epgCompareSelectedChannel && state.epgSourceOptions.length) state.epgCompareSelectedChannel = state.epgSourceOptions[0];
                 if (state.epgSourceOptions.length) {
                     renderEPGMatchReview();
+                    state.epgGuideSchedules = {};
+                    renderEPGProviderTVGuide();
+                    loadEPGSources().catch(() => {});
                     const status = el('epgMatchReviewStatus');
                     if (status) status.textContent = `${state.epgLiveStreams.length} provider channels · ${state.epgCatalog.length} XMLTV channels indexed`;
                     clearInterval(epgReviewIndexPoller);
                     epgReviewIndexPoller = null;
-                } else if (attempts > 8) {
+                } else if (idleChecks >= 2) {
                     const status = el('epgMatchReviewStatus');
                     if (status) status.textContent = `${state.epgLiveStreams.length} provider channels · no XMLTV channels available yet`;
                     clearInterval(epgReviewIndexPoller);
@@ -9571,6 +9995,8 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
                 }
             } catch (_) {
                 if (attempts > 8) { clearInterval(epgReviewIndexPoller); epgReviewIndexPoller = null; }
+            } finally {
+                inFlight = false;
             }
         }, 2000);
     }
@@ -10048,6 +10474,9 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         await loadStreams();
         await loadEPGSources();
         await loadVpnProxy();
+        if (!state.epgMatchReviewLoaded) {
+            loadEPGMatchReview().catch(() => {});
+        }
         toggleStreamAutoRefresh();
         checkVersionStatus();
         setInterval(checkVersionStatus, 10 * 60 * 1000);
