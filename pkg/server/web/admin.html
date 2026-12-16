@@ -9922,8 +9922,9 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         stopEPGGuidePreview();
         const user = (state.users || []).find(item => item.enabled !== false) || (state.users || [])[0] || {};
         const id = getEPGCompareStreamID(stream);
-        const path = `/live/${encodeURIComponent(user.username || 'admin')}/${encodeURIComponent(user.password || '')}/${encodeURIComponent(id)}.ts`;
-        const url = `${window.location.origin}${path}`;
+        const isCustomMusic = Boolean(stream.is_custom_music) || (/^\d+$/.test(String(id)) && Number(id) >= 99000001);
+        const baseStreamPath = `/live/${encodeURIComponent(user.username || 'admin')}/${encodeURIComponent(user.password || '')}/${encodeURIComponent(id)}`;
+        const url = `${window.location.origin}${baseStreamPath}${isCustomMusic ? '.m3u8' : '.ts'}`;
         wrap.innerHTML = '<video id="epgGuideVideo" autoplay playsinline controls></video>';
         const video = el('epgGuideVideo');
         video.muted = false;
@@ -9937,6 +9938,35 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
                 });
             }
         };
+        const playWithHLS = (hlsUrl) => {
+            if (window.Hls && Hls.isSupported()) {
+                try {
+                    const hls = new Hls({ enableWorker: true, lowLatencyMode: false });
+                    state.epgGuidePlayer = hls;
+                    hls.loadSource(hlsUrl);
+                    hls.attachMedia(video);
+                    hls.on(Hls.Events.MANIFEST_PARSED, () => {
+                        startPlayback(() => video.play());
+                    });
+                    hls.on(Hls.Events.ERROR, (_, data) => {
+                        if (data && data.fatal) {
+                            if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+                                hls.startLoad();
+                            } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+                                hls.recoverMediaError();
+                            }
+                        }
+                    });
+                    return;
+                } catch (_) {}
+            }
+            video.src = hlsUrl;
+            startPlayback(() => video.play());
+        };
+        if (isCustomMusic) {
+            playWithHLS(url);
+            return;
+        }
         if (window.mpegts && mpegts.isSupported()) {
             try {
                 state.epgGuidePlayer = mpegts.createPlayer(
@@ -9957,8 +9987,7 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
                 state.epgGuidePlayer.on(mpegts.Events.ERROR, (errType, errDetail) => {
                     if (errDetail === 'FormatUnsupported' || errType === 'DemuxError') {
                         if (state.epgGuidePlayer) { try { state.epgGuidePlayer.destroy(); } catch (_) {} state.epgGuidePlayer = null; }
-                        video.src = url;
-                        startPlayback(() => video.play());
+                        playWithHLS(`${window.location.origin}${baseStreamPath}.m3u8`);
                     }
                 });
             } catch (_) { video.src = url; startPlayback(() => video.play()); }
