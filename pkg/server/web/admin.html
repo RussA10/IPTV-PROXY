@@ -3492,6 +3492,31 @@
         </div>
         <div class="list-container grouped-mode" id="liveList" style="display: none;"></div>
 
+        <!-- Custom MUSIC M3U / M3U8 Import Card -->
+        <div class="neu-card" id="customMusicCard">
+            <div class="section-header" style="margin-bottom: var(--space-3);">
+                <div>
+                    <h3 class="section-title" style="font-size: var(--text-card-title);">
+                        <span>🎵 Custom MUSIC M3U / M3U8 Import</span>
+                        <span id="customMusicCountBadge" class="badge">0</span>
+                    </h3>
+                    <p class="subtitle" style="max-width: 780px;">
+                        Import an <code>.m3u</code> or <code>.m3u8</code> playlist file to add streams directly into the <code>MUSIC</code> category (Xtream API &amp; M3U).
+                    </p>
+                </div>
+                <div class="btn-group" style="align-items: center; flex-wrap: wrap;">
+                    <input type="file" id="customMusicM3UFile" accept=".m3u,.m3u8,.txt" style="max-width: 260px;">
+                    <button type="button" class="btn" id="btnUploadCustomMusic" onclick="uploadCustomMusicM3U()">
+                        <span>Import into MUSIC</span>
+                    </button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="btnClearCustomMusic" onclick="clearCustomMusicChannels()" style="display: none;">
+                        <span>Clear All</span>
+                    </button>
+                </div>
+            </div>
+            <div id="customMusicChannelsList" style="display: none; max-height: 220px; overflow-y: auto; border-top: 1px solid var(--border-subtle, rgba(255,255,255,.08)); padding-top: var(--space-3);"></div>
+        </div>
+
         <!-- EPG Sources & Guide Enrichment Card -->
         <div class="neu-card">
             <div class="section-header" style="margin-bottom: var(--space-4);">
@@ -6021,6 +6046,7 @@
             renderList('vod');
             renderList('series');
             renderEPGProviderTVGuide();
+            loadCustomMusicChannels();
             markCategoryDirty(false);
         } catch (e) {
             document.getElementById('providerAlertMsg').innerText = 'Error loading categories: ' + e.message;
@@ -9436,6 +9462,87 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         }
     }
 
+    async function loadCustomMusicChannels() {
+        try {
+            const res = await fetch('/admin/api/music-channels/custom');
+            if (!res.ok) return;
+            const data = await res.json();
+            renderCustomMusicChannels(data.channels || []);
+        } catch (_) {}
+    }
+
+    function renderCustomMusicChannels(channels) {
+        const badge = document.getElementById('customMusicCountBadge');
+        const listEl = document.getElementById('customMusicChannelsList');
+        const clearBtn = document.getElementById('btnClearCustomMusic');
+        if (badge) badge.textContent = String(channels.length);
+        if (clearBtn) clearBtn.style.display = channels.length > 0 ? '' : 'none';
+        if (!listEl) return;
+
+        if (channels.length === 0) {
+            listEl.style.display = 'none';
+            listEl.innerHTML = '';
+            return;
+        }
+        listEl.style.display = 'block';
+        listEl.innerHTML = channels.map(ch => `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 4px;border-bottom:1px solid rgba(255,255,255,.06);font-size:12px;">
+                <div style="min-width:0;flex:1;">
+                    <strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(ch.name || ch.id)}</strong>
+                    <span style="display:block;color:var(--text-secondary);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(ch.url || '')}</span>
+                </div>
+                <button type="button" class="epg-tv-music-delete-btn" onclick="deleteMusicChannel('${escapeHtml(ch.id)}', this)">DELETE</button>
+            </div>
+        `).join('');
+    }
+
+    async function uploadCustomMusicM3U() {
+        const fileInput = document.getElementById('customMusicM3UFile');
+        const btn = document.getElementById('btnUploadCustomMusic');
+        const file = fileInput && fileInput.files && fileInput.files[0];
+        if (!file) {
+            showToast('Veuillez sélectionner un fichier .m3u ou .m3u8', 'error');
+            return;
+        }
+        if (btn) btn.disabled = true;
+        try {
+            const formData = new FormData();
+            formData.append('file', file);
+            const res = await fetch('/admin/api/music-channels/import', {
+                method: 'POST',
+                body: formData
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+            fileInput.value = '';
+            showToast(`MUSIC: ${data.added} ajouté(s) (${data.parsed} trouvé(s), ${data.total} total)`, 'success');
+            await loadCategories();
+            if (typeof loadEPGLiveStreams === 'function') {
+                loadEPGLiveStreams();
+            }
+        } catch (err) {
+            showToast('Import failed: ' + err.message, 'error');
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    }
+
+    async function clearCustomMusicChannels() {
+        if (!confirm('Supprimer toutes les chaînes MUSIC importées manuellement ?')) return;
+        try {
+            const res = await fetch('/admin/api/music-channels/custom', { method: 'DELETE' });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+            showToast('Custom MUSIC channels cleared', 'success');
+            await loadCategories();
+            if (typeof loadEPGLiveStreams === 'function') {
+                loadEPGLiveStreams();
+            }
+        } catch (err) {
+            showToast('Failed to clear custom MUSIC channels: ' + err.message, 'error');
+        }
+    }
+
     async function deleteMusicChannel(streamId, button) {
         if (!streamId) return;
         if (button) {
@@ -9451,6 +9558,7 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
                 state.epgCompareSelectedStream = null;
             }
             renderEPGProviderTVGuide();
+            loadCustomMusicChannels();
             showToast('Channel permanently removed from MUSIC', 'success');
         } catch (err) {
             if (button) {

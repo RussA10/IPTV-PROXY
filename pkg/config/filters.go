@@ -2,19 +2,32 @@ package config
 
 import (
 	"encoding/json"
+	"fmt"
 	"io/ioutil"
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 )
 
+const customMusicBaseID = 99000001
+
+type CustomMusicChannel struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	URL   string `json:"url"`
+	Logo  string `json:"logo,omitempty"`
+	EPGID string `json:"epg_id,omitempty"`
+}
+
 type FilterData struct {
-	AllowedLiveCategories   []string `json:"allowed_live_categories"`
-	AllowedVODCategories    []string `json:"allowed_vod_categories"`
-	AllowedSeriesCategories []string `json:"allowed_series_categories"`
-	ExcludedMusicChannels   []string `json:"excluded_music_channels,omitempty"`
+	AllowedLiveCategories   []string             `json:"allowed_live_categories"`
+	AllowedVODCategories    []string             `json:"allowed_vod_categories"`
+	AllowedSeriesCategories []string             `json:"allowed_series_categories"`
+	ExcludedMusicChannels   []string             `json:"excluded_music_channels,omitempty"`
+	CustomMusicChannels     []CustomMusicChannel `json:"custom_music_channels,omitempty"`
 }
 
 type Filters struct {
@@ -71,6 +84,9 @@ func (f *Filters) Save(data FilterData) error {
 
 	if data.ExcludedMusicChannels == nil && len(f.Data.ExcludedMusicChannels) > 0 {
 		data.ExcludedMusicChannels = append([]string(nil), f.Data.ExcludedMusicChannels...)
+	}
+	if data.CustomMusicChannels == nil && len(f.Data.CustomMusicChannels) > 0 {
+		data.CustomMusicChannels = append([]CustomMusicChannel(nil), f.Data.CustomMusicChannels...)
 	}
 	f.Data = data
 
@@ -132,6 +148,102 @@ func (f *Filters) ExcludeMusicChannel(streamID string) error {
 		}
 	}
 	f.Data.ExcludedMusicChannels = append(f.Data.ExcludedMusicChannels, id)
+	return f.saveUnlocked()
+}
+
+func (f *Filters) GetCustomMusicChannels() []CustomMusicChannel {
+	f.RLock()
+	defer f.RUnlock()
+	return append([]CustomMusicChannel(nil), f.Data.CustomMusicChannels...)
+}
+
+func (f *Filters) GetCustomMusicChannelByID(streamID string) (CustomMusicChannel, bool) {
+	id := strings.TrimSpace(streamID)
+	if id == "" {
+		return CustomMusicChannel{}, false
+	}
+	f.RLock()
+	defer f.RUnlock()
+	for _, ch := range f.Data.CustomMusicChannels {
+		if strings.TrimSpace(ch.ID) == id {
+			return ch, true
+		}
+	}
+	return CustomMusicChannel{}, false
+}
+
+func (f *Filters) AddCustomMusicChannels(channels []CustomMusicChannel) (int, int, error) {
+	f.Lock()
+	defer f.Unlock()
+
+	existingURLs := make(map[string]bool, len(f.Data.CustomMusicChannels))
+	nextID := customMusicBaseID
+	for _, ch := range f.Data.CustomMusicChannels {
+		if u := strings.TrimSpace(ch.URL); u != "" {
+			existingURLs[u] = true
+		}
+		if n, err := strconv.Atoi(strings.TrimSpace(ch.ID)); err == nil && n >= nextID {
+			nextID = n + 1
+		}
+	}
+
+	added := 0
+	for _, ch := range channels {
+		ch.URL = strings.TrimSpace(ch.URL)
+		if ch.URL == "" || existingURLs[ch.URL] {
+			continue
+		}
+		ch.Name = strings.TrimSpace(ch.Name)
+		if ch.Name == "" {
+			ch.Name = fmt.Sprintf("Music Stream %d", nextID-customMusicBaseID+1)
+		}
+		ch.ID = strconv.Itoa(nextID)
+		nextID++
+		existingURLs[ch.URL] = true
+		f.Data.CustomMusicChannels = append(f.Data.CustomMusicChannels, ch)
+		added++
+	}
+
+	if added == 0 {
+		return 0, len(f.Data.CustomMusicChannels), nil
+	}
+	if err := f.saveUnlocked(); err != nil {
+		return 0, len(f.Data.CustomMusicChannels), err
+	}
+	return added, len(f.Data.CustomMusicChannels), nil
+}
+
+func (f *Filters) RemoveCustomMusicChannel(streamID string) (bool, error) {
+	id := strings.TrimSpace(streamID)
+	if id == "" {
+		return false, nil
+	}
+	f.Lock()
+	defer f.Unlock()
+
+	filtered := f.Data.CustomMusicChannels[:0]
+	removed := false
+	for _, ch := range f.Data.CustomMusicChannels {
+		if strings.TrimSpace(ch.ID) == id {
+			removed = true
+			continue
+		}
+		filtered = append(filtered, ch)
+	}
+	if !removed {
+		return false, nil
+	}
+	f.Data.CustomMusicChannels = filtered
+	return true, f.saveUnlocked()
+}
+
+func (f *Filters) ClearCustomMusicChannels() error {
+	f.Lock()
+	defer f.Unlock()
+	if len(f.Data.CustomMusicChannels) == 0 {
+		return nil
+	}
+	f.Data.CustomMusicChannels = nil
 	return f.saveUnlocked()
 }
 

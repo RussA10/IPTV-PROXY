@@ -110,3 +110,54 @@ func TestMusicChannelExclusionPersistence(t *testing.T) {
 		t.Fatalf("expected 1 excluded music channel, got %d", len(reloaded.GetExcludedMusicChannels()))
 	}
 }
+
+func TestParseM3UMusicChannelsAndPersistence(t *testing.T) {
+	m3uContent := `#EXTM3U
+#EXTINF:-1 tvg-id="chill.radio" tvg-logo="https://example.com/chill.png",Chillout Radio
+https://stream.example.com/chill/playlist.m3u8
+#EXTINF:-1 tvg-name="Jazz FM",Jazz FM
+http://stream.example.com/jazz.m3u8
+`
+	parsed := parseM3UMusicChannels(m3uContent)
+	if len(parsed) != 2 {
+		t.Fatalf("expected 2 parsed channels, got %d", len(parsed))
+	}
+	if parsed[0].Name != "Chillout Radio" || parsed[0].EPGID != "chill.radio" || parsed[0].Logo != "https://example.com/chill.png" {
+		t.Fatalf("unexpected first channel: %+v", parsed[0])
+	}
+	if parsed[1].Name != "Jazz FM" || parsed[1].URL != "http://stream.example.com/jazz.m3u8" {
+		t.Fatalf("unexpected second channel: %+v", parsed[1])
+	}
+
+	filtersPath := filepath.Join(t.TempDir(), "filters.json")
+	f := config.NewFilters(filtersPath)
+	added, total, err := f.AddCustomMusicChannels(parsed)
+	if err != nil || added != 2 || total != 2 {
+		t.Fatalf("AddCustomMusicChannels = (%d, %d, %v), want (2, 2, nil)", added, total, err)
+	}
+
+	// Re-adding the same URLs should deduplicate.
+	added2, total2, err := f.AddCustomMusicChannels(parsed)
+	if err != nil || added2 != 0 || total2 != 2 {
+		t.Fatalf("duplicate AddCustomMusicChannels = (%d, %d, %v), want (0, 2, nil)", added2, total2, err)
+	}
+
+	// Saving category filters must preserve CustomMusicChannels.
+	if err := f.Save(config.FilterData{AllowedLiveCategories: []string{"MUSIC"}}); err != nil {
+		t.Fatalf("Save failed: %v", err)
+	}
+	reloaded := config.NewFilters(filtersPath)
+	got := reloaded.GetCustomMusicChannels()
+	if len(got) != 2 {
+		t.Fatalf("expected 2 persisted custom music channels, got %d", len(got))
+	}
+	if _, ok := reloaded.GetCustomMusicChannelByID(got[0].ID); !ok {
+		t.Fatalf("expected GetCustomMusicChannelByID(%q) to succeed", got[0].ID)
+	}
+	if removed, err := reloaded.RemoveCustomMusicChannel(got[0].ID); err != nil || !removed {
+		t.Fatalf("RemoveCustomMusicChannel = (%v, %v), want (true, nil)", removed, err)
+	}
+	if len(reloaded.GetCustomMusicChannels()) != 1 {
+		t.Fatalf("expected 1 remaining custom music channel, got %d", len(reloaded.GetCustomMusicChannels()))
+	}
+}

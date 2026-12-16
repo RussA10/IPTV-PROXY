@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -99,6 +100,9 @@ func (c *Config) adminRoutes(r *gin.RouterGroup) {
 	// API endpoints
 	admin.GET("/api/categories", c.adminGetCategories)
 	admin.POST("/api/filters", c.adminSaveFilters)
+	admin.GET("/api/music-channels/custom", c.adminGetCustomMusicChannels)
+	admin.POST("/api/music-channels/import", c.adminImportMusicM3U)
+	admin.DELETE("/api/music-channels/custom", c.adminClearCustomMusicChannels)
 	admin.DELETE("/api/music-channels/:id", c.adminDeleteMusicChannel)
 	admin.GET("/api/providers", c.adminGetProviders)
 	admin.POST("/api/providers", c.adminSaveProviders)
@@ -255,6 +259,10 @@ func (c *Config) adminGetCategories(ctx *gin.Context) {
 				})
 			}
 		}
+	}
+
+	if !hasMusicCategory && c.ProxyConfig != nil && c.ProxyConfig.Filters != nil && len(c.ProxyConfig.Filters.GetCustomMusicChannels()) > 0 {
+		hasMusicCategory = true
 	}
 
 	if hasMusicCategory && !hasExactMusicCategory {
@@ -510,22 +518,7 @@ func (c *Config) adminSaveFilters(ctx *gin.Context) {
 	ctx.JSON(http.StatusOK, gin.H{"status": "success"})
 }
 
-func (c *Config) adminDeleteMusicChannel(ctx *gin.Context) {
-	id := strings.TrimSpace(ctx.Param("id"))
-	if id == "" {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": "missing channel id"})
-		return
-	}
-	if c.ProxyConfig == nil || c.ProxyConfig.Filters == nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "filters store not initialized"})
-		return
-	}
-	if err := c.ProxyConfig.Filters.ExcludeMusicChannel(id); err != nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-
-	// Invalidate caches so REFRESH / Xtream / M3U immediately reflect the removal
+func (c *Config) invalidatePlaylistCaches() {
 	clearAllClientCaches()
 	if c.metadataCache != nil {
 		c.metadataCache.Clear()
@@ -536,6 +529,203 @@ func (c *Config) adminDeleteMusicChannel(ctx *gin.Context) {
 	xtreamM3uCacheLock.Lock()
 	xtreamM3uCache = make(map[string]cacheMeta)
 	xtreamM3uCacheLock.Unlock()
+}
+
+var m3uAttrRe = regexp.MustCompile(`([a-zA-Z0-9_-]+)="([^"]*)"`)
+
+func parseM3UMusicChannels(content string) []config.CustomMusicChannel {
+	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
+	var channels []config.CustomMusicChannel
+	var pending *config.CustomMusicChannel
+	hasExtInf := false
+
+	for _, rawLine := range lines {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "#EXTINF:") {
+			hasExtInf = true
+			ch := &config.CustomMusicChannel{}
+			metaPart := strings.TrimPrefix(line, "#EXTINF:")
+			// Title is after the last comma outside quotes, or simplest: after comma following attributes
+			if idx := strings.LastIndex(metaPart, ","); idx >= 0 {
+				ch.Name = strings.TrimSpace(metaPart[idx+1:])
+				metaPart = metaPart[:idx]
+			}
+			for _, m := range m3uAttrRe.FindAllStringSubmatch(metaPart, -1) {
+				key := strings.ToLower(strings.TrimSpace(m[1]))
+				val := strings.TrimSpace(m[2])
+				switch key {
+				case "tvg-id":
+					ch.EPGID = val
+				case "tvg-logo":
+					ch.Logo = val
+				case "tvg-name":
+					if ch.Name == "" {
+						ch.Name = val
+					}
+				}
+			}
+			pending = ch
+			continue
+		}
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+
+		lower := strings.ToLower(line)
+		if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
+			pending = nil
+			continue
+		}
+
+		if pending != nil {
+			pending.URL = line
+			if pending.Name == "" {
+				pending.Name = deriveNameFromStreamURL(line)
+			}
+			channels = append(channels, *pending)
+			pending = nil
+		} else if !hasExtInf {
+			channels = append(channels, config.CustomMusicChannel{
+				Name: deriveNameFromStreamURL(line),
+				URL:  line,
+			})
+		}
+	}
+	return channels
+}
+
+func deriveNameFromStreamURL(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return "Music Stream"
+	}
+	base := path.Base(strings.TrimSuffix(u.Path, "/"))
+	if base == "" || base == "." || base == "/" {
+		return u.Host
+	}
+	ext := path.Ext(base)
+	name := strings.TrimSuffix(base, ext)
+	name = strings.ReplaceAll(name, "_", " ")
+	name = strings.ReplaceAll(name, "-", " ")
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return u.Host
+	}
+	return name
+}
+
+func (c *Config) adminGetCustomMusicChannels(ctx *gin.Context) {
+	if c.ProxyConfig == nil || c.ProxyConfig.Filters == nil {
+		ctx.JSON(http.StatusOK, gin.H{"channels": []config.CustomMusicChannel{}})
+		return
+	}
+	list := c.ProxyConfig.Filters.GetCustomMusicChannels()
+	if list == nil {
+		list = []config.CustomMusicChannel{}
+	}
+	ctx.JSON(http.StatusOK, gin.H{"channels": list})
+}
+
+func (c *Config) adminImportMusicM3U(ctx *gin.Context) {
+	if c.ProxyConfig == nil || c.ProxyConfig.Filters == nil {
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "filters store not initialized"})
+		return
+	}
+
+	var content string
+	if fh, err := ctx.FormFile("file"); err == nil && fh != nil {
+		if fh.Size > 10*1024*1024 {
+			ctx.JSON(http.StatusBadRequest, gin.H{"error": "file too large (max 10 MB)"})
+			return
+		}
+		f, errOpen := fh.Open()
+		if errOpen != nil {
+			ctx.JSON(http.StatusBadRequest, gin.H{"error": "failed to read uploaded file: " + errOpen.Error()})
+			return
+		}
+		defer f.Close()
+		b, errRead := ioutil.ReadAll(io.LimitReader(f, 10*1024*1024))
+		if errRead != nil {
+			ctx.JSON(http.StatusBadRequest, gin.H{"error": "failed to read uploaded file: " + errRead.Error()})
+			return
+		}
+		content = string(b)
+	} else {
+		var payload struct {
+			Content string `json:"content"`
+		}
+		if errBind := ctx.ShouldBindJSON(&payload); errBind == nil {
+			content = payload.Content
+		}
+	}
+
+	if strings.TrimSpace(content) == "" {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "empty playlist file"})
+		return
+	}
+
+	parsed := parseM3UMusicChannels(content)
+	if len(parsed) == 0 {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "no valid http/https stream entries found in file"})
+		return
+	}
+
+	added, total, err := c.ProxyConfig.Filters.AddCustomMusicChannels(parsed)
+	if err != nil {
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save custom music channels: " + err.Error()})
+		return
+	}
+
+	c.invalidatePlaylistCaches()
+
+	ctx.JSON(http.StatusOK, gin.H{
+		"status": "ok",
+		"parsed": len(parsed),
+		"added":  added,
+		"total":  total,
+	})
+}
+
+func (c *Config) adminClearCustomMusicChannels(ctx *gin.Context) {
+	if c.ProxyConfig == nil || c.ProxyConfig.Filters == nil {
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "filters store not initialized"})
+		return
+	}
+	if err := c.ProxyConfig.Filters.ClearCustomMusicChannels(); err != nil {
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.invalidatePlaylistCaches()
+	ctx.JSON(http.StatusOK, gin.H{"status": "ok"})
+}
+
+func (c *Config) adminDeleteMusicChannel(ctx *gin.Context) {
+	id := strings.TrimSpace(ctx.Param("id"))
+	if id == "" {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "missing channel id"})
+		return
+	}
+	if c.ProxyConfig == nil || c.ProxyConfig.Filters == nil {
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "filters store not initialized"})
+		return
+	}
+	if removed, err := c.ProxyConfig.Filters.RemoveCustomMusicChannel(id); err != nil {
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	} else if removed {
+		c.invalidatePlaylistCaches()
+		ctx.JSON(http.StatusOK, gin.H{"status": "ok", "removed_custom_id": id})
+		return
+	}
+	if err := c.ProxyConfig.Filters.ExcludeMusicChannel(id); err != nil {
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.invalidatePlaylistCaches()
 
 	ctx.JSON(http.StatusOK, gin.H{"status": "ok", "excluded_id": id})
 }
