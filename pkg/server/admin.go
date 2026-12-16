@@ -1507,6 +1507,13 @@ func (c *Config) adminInspectStream(ctx *gin.Context) {
 		return
 	}
 
+	if streamType == "live" {
+		if customCh, found := c.getCustomMusicChannel(rawID); found {
+			c.streamCustomMusicChannel(ctx, customCh)
+			return
+		}
+	}
+
 	// 1. Live TV streams: try tapping shared relay or direct 1:1 stream in RAM (0 extra provider connections!)
 	if streamType == "live" && c.streamHub != nil {
 		if c.streamHub.TryAttachExistingRelay(ctx, rawID, streamID, rawURL) {
