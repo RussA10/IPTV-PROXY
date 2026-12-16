@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/ioutil"
 	"log"
 	"math"
@@ -31,6 +32,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -270,6 +272,50 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 							musicTracks = append(musicTracks, musicTrack)
 						}
 					}
+				}
+			}
+		}
+		if includeVirtualMusic && c.ProxyConfig != nil && c.ProxyConfig.Filters != nil {
+			customMusic := c.ProxyConfig.Filters.GetCustomMusicChannels()
+			if len(customMusic) > 0 {
+				var baseProv config.ProviderItem
+				if len(enabled) > 0 {
+					baseProv = enabled[0]
+				} else {
+					baseProv = config.ProviderItem{
+						XtreamBaseURL:  c.XtreamBaseURL,
+						XtreamUser:     c.XtreamUser.String(),
+						XtreamPassword: c.XtreamPassword.String(),
+					}
+				}
+				for _, ch := range customMusic {
+					if seenMusicTrack[ch.ID] {
+						continue
+					}
+					seenMusicTrack[ch.ID] = true
+					c.RegisterStreamTarget(ch.ID, StreamRoutingTarget{
+						ProviderIndex: -1,
+						VirtualID:     ch.ID,
+						OriginalID:    ch.ID,
+						StreamType:    "live",
+						Name:          ch.Name,
+						Icon:          ch.Logo,
+						EPGChannelID:  ch.EPGID,
+						CategoryGroup: VirtualMusicCategoryName,
+					})
+					track := m3u.Track{Name: ch.Name, Length: -1, Tags: nil}
+					if ch.EPGID != "" {
+						track.Tags = append(track.Tags, m3u.Tag{Name: "tvg-id", Value: ch.EPGID})
+					}
+					if ch.Name != "" {
+						track.Tags = append(track.Tags, m3u.Tag{Name: "tvg-name", Value: ch.Name})
+					}
+					if ch.Logo != "" {
+						track.Tags = append(track.Tags, m3u.Tag{Name: "tvg-logo", Value: ch.Logo})
+					}
+					track.Tags = append(track.Tags, m3u.Tag{Name: "group-title", Value: VirtualMusicCategoryName})
+					track.URI = fmt.Sprintf("%s/%s%s/%s/%s%s", baseProv.XtreamBaseURL, livePrefix, baseProv.XtreamUser, baseProv.XtreamPassword, ch.ID, ext)
+					musicTracks = append(musicTracks, track)
 				}
 			}
 		}
@@ -1415,6 +1461,12 @@ func (c *Config) xtreamStreamHandler(ctx *gin.Context) {
 	}
 	defer cleanup()
 
+	baseID := strings.TrimSuffix(id, path.Ext(id))
+	if customCh, found := c.getCustomMusicChannel(baseID); found {
+		c.streamCustomMusicChannel(ctx, customCh)
+		return
+	}
+
 	targetProv, origID := c.ResolveTargetStream("live", id)
 	rpURL, err := url.Parse(fmt.Sprintf("%s/%s/%s/%s", targetProv.XtreamBaseURL, targetProv.XtreamUser, targetProv.XtreamPassword, origID))
 	if err != nil {
@@ -1432,6 +1484,12 @@ func (c *Config) xtreamStreamLive(ctx *gin.Context) {
 		return
 	}
 	defer cleanup()
+
+	baseID := strings.TrimSuffix(id, path.Ext(id))
+	if customCh, found := c.getCustomMusicChannel(baseID); found {
+		c.streamCustomMusicChannel(ctx, customCh)
+		return
+	}
 
 	targetProv, origID := c.ResolveTargetStream("live", id)
 	rpURL, err := url.Parse(fmt.Sprintf("%s/live/%s/%s/%s", targetProv.XtreamBaseURL, targetProv.XtreamUser, targetProv.XtreamPassword, origID))
@@ -2281,6 +2339,9 @@ func formatSeriesEpisodeLabel(seriesName, epTitle, seasonStr, epNumStr string) s
 }
 
 func (c *Config) hasAnyUpstreamMusicCategory(enabled []config.ProviderItem) bool {
+	if c != nil && c.ProxyConfig != nil && c.ProxyConfig.Filters != nil && len(c.ProxyConfig.Filters.GetCustomMusicChannels()) > 0 {
+		return true
+	}
 	for _, prov := range enabled {
 		client, errClient := getClientForProvider(prov)
 		if errClient != nil {
@@ -2405,6 +2466,44 @@ func (c *Config) buildVirtualMusicLiveStreams(enabled []config.ProviderItem) ([]
 		}
 	}
 
+	if c.ProxyConfig != nil && c.ProxyConfig.Filters != nil {
+		for _, ch := range c.ProxyConfig.Filters.GetCustomMusicChannels() {
+			if seen[ch.ID] {
+				continue
+			}
+			seen[ch.ID] = true
+			var streamIDVal interface{} = ch.ID
+			if n, errConv := strconv.Atoi(ch.ID); errConv == nil {
+				streamIDVal = n
+			}
+			item := map[string]interface{}{
+				"num":                 0,
+				"name":                ch.Name,
+				"stream_type":         "live",
+				"stream_id":           streamIDVal,
+				"stream_icon":         ch.Logo,
+				"epg_channel_id":      ch.EPGID,
+				"added":               "0",
+				"category_id":         VirtualMusicCategoryID,
+				"custom_sid":          "",
+				"tv_archive":          0,
+				"direct_source":       "",
+				"tv_archive_duration": 0,
+			}
+			targets[ch.ID] = StreamRoutingTarget{
+				ProviderIndex: -1,
+				VirtualID:     ch.ID,
+				OriginalID:    ch.ID,
+				StreamType:    "live",
+				Name:          ch.Name,
+				Icon:          ch.Logo,
+				EPGChannelID:  ch.EPGID,
+				CategoryGroup: VirtualMusicCategoryName,
+			}
+			result = append(result, item)
+		}
+	}
+
 	sort.SliceStable(result, func(i, j int) bool {
 		ni := strings.ToLower(strings.TrimSpace(jsonScalarToString(result[i]["name"])))
 		nj := strings.ToLower(strings.TrimSpace(jsonScalarToString(result[j]["name"])))
@@ -2415,4 +2514,121 @@ func (c *Config) buildVirtualMusicLiveStreams(enabled []config.ProviderItem) ([]
 	}
 
 	return result, targets
+}
+
+func (c *Config) getCustomMusicChannel(baseID string) (config.CustomMusicChannel, bool) {
+	if c == nil || c.ProxyConfig == nil || c.ProxyConfig.Filters == nil {
+		return config.CustomMusicChannel{}, false
+	}
+	return c.ProxyConfig.Filters.GetCustomMusicChannelByID(baseID)
+}
+
+var m3u8TagURIRe = regexp.MustCompile(`URI="([^"]+)"`)
+
+func (c *Config) streamCustomMusicChannel(ctx *gin.Context, ch config.CustomMusicChannel) {
+	rawTarget := strings.TrimSpace(ctx.Query("target"))
+	if rawTarget == "" {
+		rawTarget = ch.URL
+	}
+	parsed, err := url.Parse(rawTarget)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		ctx.AbortWithError(http.StatusBadRequest, errors.New("invalid custom music stream URL")) // nolint: errcheck
+		return
+	}
+
+	isLikelyM3U8 := strings.Contains(strings.ToLower(parsed.Path), ".m3u8") ||
+		(ctx.Query("target") == "" && strings.HasSuffix(strings.ToLower(ctx.Param("id")), ".m3u8"))
+	if !isLikelyM3U8 {
+		c.stream(ctx, parsed)
+		return
+	}
+
+	req, err := http.NewRequestWithContext(ctx.Request.Context(), http.MethodGet, parsed.String(), nil)
+	if err != nil {
+		ctx.AbortWithError(http.StatusInternalServerError, err) // nolint: errcheck
+		return
+	}
+	req.Header.Set("User-Agent", c.GetUpstreamUserAgent())
+
+	client := c.httpClient
+	if client == nil {
+		client = &http.Client{Timeout: 15 * time.Second}
+	}
+	resp, err := c.doRequestWithProxyRetry(client, req)
+	if err != nil {
+		ctx.AbortWithError(http.StatusBadGateway, err) // nolint: errcheck
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		ctx.Status(resp.StatusCode)
+		return
+	}
+
+	bodyBytes, err := ioutil.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+	if err != nil {
+		ctx.AbortWithError(http.StatusBadGateway, err) // nolint: errcheck
+		return
+	}
+
+	cType := resp.Header.Get("Content-Type")
+	trimmed := strings.TrimSpace(string(bodyBytes))
+	if strings.HasPrefix(trimmed, "#EXTM3U") || strings.Contains(strings.ToLower(cType), "mpegurl") {
+		baseURL := resp.Request.URL
+		if baseURL == nil {
+			baseURL = parsed
+		}
+		rewritten := c.rewriteExternalM3U8(string(bodyBytes), ctx, baseURL)
+		ctx.Header("Access-Control-Allow-Origin", "*")
+		ctx.Header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+		ctx.Header("Access-Control-Allow-Headers", "*")
+		if cType == "" {
+			cType = "application/vnd.apple.mpegurl"
+		}
+		ctx.Data(http.StatusOK, cType, []byte(rewritten))
+		return
+	}
+
+	ctx.Header("Access-Control-Allow-Origin", "*")
+	ctx.Data(http.StatusOK, cType, bodyBytes)
+}
+
+func (c *Config) rewriteExternalM3U8(body string, ctx *gin.Context, baseURL *url.URL) string {
+	scheme := "http"
+	if ctx.Request.TLS != nil || strings.EqualFold(ctx.GetHeader("X-Forwarded-Proto"), "https") {
+		scheme = "https"
+	}
+	proxyEndpoint := scheme + "://" + ctx.Request.Host + ctx.Request.URL.Path
+
+	resolveProxyURL := func(rawRef string) string {
+		ref, err := url.Parse(strings.TrimSpace(rawRef))
+		if err != nil {
+			return rawRef
+		}
+		resolved := baseURL.ResolveReference(ref)
+		return proxyEndpoint + "?target=" + url.QueryEscape(resolved.String())
+	}
+
+	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "#") {
+			if strings.Contains(trimmed, `URI="`) {
+				lines[i] = m3u8TagURIRe.ReplaceAllStringFunc(line, func(match string) string {
+					sub := m3u8TagURIRe.FindStringSubmatch(match)
+					if len(sub) != 2 {
+						return match
+					}
+					return `URI="` + resolveProxyURL(sub[1]) + `"`
+				})
+			}
+			continue
+		}
+		lines[i] = resolveProxyURL(trimmed)
+	}
+	return strings.Join(lines, "\n")
 }
