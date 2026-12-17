@@ -161,3 +161,62 @@ http://stream.example.com/jazz.m3u8
 		t.Fatalf("expected 1 remaining custom music channel, got %d", len(reloaded.GetCustomMusicChannels()))
 	}
 }
+
+func TestBuildInternetMusicLiveStreams(t *testing.T) {
+	filtersPath := filepath.Join(t.TempDir(), "filters.json")
+	f := config.NewFilters(filtersPath)
+	_, _, err := f.AddCustomMusicChannels([]config.CustomMusicChannel{
+		{Name: "9XM (1080p)", URL: "https://example.com/9xm.m3u8"},
+		{Name: "4 Fun TV", URL: "https://example.com/4fun.m3u8"},
+	})
+	if err != nil {
+		t.Fatalf("AddCustomMusicChannels failed: %v", err)
+	}
+
+	cfg := &Config{
+		ProxyConfig: &config.ProxyConfig{
+			Filters: f,
+		},
+	}
+
+	list, targets := cfg.buildInternetMusicLiveStreams()
+	if len(list) != 2 {
+		t.Fatalf("expected 2 internet music streams, got %d", len(list))
+	}
+	if list[0]["name"] != "4 Fun TV" || list[0]["category_id"] != VirtualInternetMusicCategoryID {
+		t.Fatalf("unexpected first stream: %+v", list[0])
+	}
+	if len(targets) != 2 {
+		t.Fatalf("expected 2 stream routing targets, got %d", len(targets))
+	}
+	for _, tgt := range targets {
+		if tgt.CategoryGroup != VirtualInternetMusicCategoryName {
+			t.Fatalf("expected target CategoryGroup %q, got %q", VirtualInternetMusicCategoryName, tgt.CategoryGroup)
+		}
+	}
+}
+
+func TestCleanCustomMusicChannelName(t *testing.T) {
+	tests := []struct {
+		in   string
+		want string
+	}{
+		{"9X Jalwa (1080p)", "9X Jalwa"},
+		{"30A Music (720p)", "30A Music"},
+		{"4 Fun TV (288p) [Not 24/7]", "4 Fun TV [Not 24/7]"},
+		{"MTV Hits (720p) (Geo-blocked)", "MTV Hits"},
+		{"Chillout Radio", "Chillout Radio"},
+		{"(1080p)", "(1080p)"},
+	}
+	for _, tc := range tests {
+		if got := config.CleanCustomMusicChannelName(tc.in); got != tc.want {
+			t.Errorf("CleanCustomMusicChannelName(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	m3u := "#EXTM3U\n#EXTINF:-1,9XM (1080p)\nhttps://example.com/9xm.m3u8\n"
+	parsed := parseM3UMusicChannels(m3u)
+	if len(parsed) != 1 || parsed[0].Name != "9XM" {
+		t.Fatalf("expected parsed channel name %q, got %+v", "9XM", parsed)
+	}
+}

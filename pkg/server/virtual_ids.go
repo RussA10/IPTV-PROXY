@@ -18,6 +18,10 @@ const (
 	VirtualMusicCategoryID = "9999001"
 	// VirtualMusicCategoryName is the display name for the aggregated MUSIC live category.
 	VirtualMusicCategoryName = "MUSIC"
+	// VirtualInternetMusicCategoryID is the synthetic live category ID for custom imported music channels.
+	VirtualInternetMusicCategoryID = "9999002"
+	// VirtualInternetMusicCategoryName is the display name for custom imported music channels (Music > Internet).
+	VirtualInternetMusicCategoryName = "MUSIC | INTERNET"
 )
 
 // IsMusicCategoryName reports whether an upstream category name represents a MUSIC category.

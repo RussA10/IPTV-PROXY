@@ -1351,12 +1351,17 @@
         .epg-tv-country-sections { display: grid; gap: 2px; padding-left: 16px; border-left: 1px solid var(--border-divider); margin-left: 12px; }
         .epg-tv-section-button { font-size: var(--text-sm); }
         .epg-tv-guide-main { min-width: 0; }
-        .epg-tv-preview { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(240px, .9fr); gap: var(--space-4); padding: var(--space-4); border-bottom: 1px solid var(--border-divider); }
+        .epg-tv-preview { display: grid; grid-template-columns: 1fr; gap: var(--space-4); padding: var(--space-4); border-bottom: 1px solid var(--border-divider); }
         .epg-tv-preview video { width: 100%; aspect-ratio: 16 / 9; display: block; background: #050708; border-radius: var(--radius-sm); object-fit: contain; }
         .epg-tv-preview-empty { width: 100%; aspect-ratio: 16 / 9; display: grid; place-items: center; color: var(--text-secondary); background: var(--bg-inset); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); text-align: center; padding: var(--space-4); }
-        .epg-tv-program-info { min-width: 0; align-self: center; }
-        .epg-tv-program-info h4 { margin: 5px 0; font-size: var(--text-card-title); overflow-wrap: anywhere; }
-        .epg-tv-program-info p { color: var(--text-secondary); margin: 8px 0 0; white-space: pre-line; overflow-wrap: anywhere; }
+        .epg-tv-program-info { min-width: 0; align-self: stretch; }
+        .epg-tv-program-grid { display: grid; grid-template-columns: minmax(180px, 1fr) 3fr; gap: var(--space-4); align-items: center; }
+        .epg-tv-program-channel { min-width: 0; display: flex; align-items: center; gap: 12px; }
+        .epg-tv-program-logo { width: 54px; height: 54px; flex-shrink: 0; object-fit: contain; border-radius: var(--radius-sm); background: var(--bg-inset); padding: 4px; border: 1px solid var(--border-subtle); }
+        .epg-tv-program-channel-text { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+        .epg-tv-program-epg { min-width: 0; min-height: 54px; display: flex; flex-direction: column; justify-content: center; border-left: 1px solid var(--border-divider); padding-left: var(--space-4); }
+        .epg-tv-program-info h4 { margin: 0; font-size: var(--text-card-title); overflow-wrap: anywhere; }
+        .epg-tv-program-info p { color: var(--text-secondary); margin: 6px 0 0; white-space: pre-line; overflow-wrap: anywhere; }
         .epg-tv-program-meta { font-size: var(--text-xs); color: var(--text-secondary); }
         .epg-tv-guide-timebar { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: 10px; align-items: center; padding: 9px 12px; background: var(--bg-inset); color: var(--text-secondary); font-size: var(--text-xs); }
         .epg-tv-timebar-info { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; min-width: 0; }
@@ -1423,6 +1428,8 @@
             .epg-tv-guide-nav > div { position: static; }
             .epg-tv-nav-title { grid-column: 1 / -1; margin-top: 0; }
             .epg-tv-preview { grid-template-columns: 1fr; }
+            .epg-tv-program-grid { grid-template-columns: 1fr; }
+            .epg-tv-program-epg { border-left: 0; padding-left: 0; border-top: 1px solid var(--border-divider); padding-top: var(--space-3); }
             .epg-tv-guide-timebar { grid-template-columns: minmax(140px, 190px) minmax(280px, 1fr); }
             .epg-tv-channel-list { overflow-x: auto; }
             .epg-tv-channel-row { min-width: 680px; grid-template-columns: 25px 32px minmax(110px, 180px) minmax(300px, 1fr); gap: 6px; padding: 6px; }
@@ -2842,7 +2849,7 @@
 
         @media (max-width: 768px) {
             .container {
-                padding: var(--space-4) var(--space-3) var(--space-10);
+                padding: var(--space-3) var(--space-2) var(--space-10);
             }
 
             .app-header {
@@ -2909,14 +2916,26 @@
             }
 
             .tab {
-                padding: 7px 3px;
+                display: flex;
+                flex-direction: column;
+                justify-content: center;
+                align-items: center;
+                gap: 5px;
+                padding: 8px 4px;
                 font-size: 0.72rem;
                 min-height: 52px;
                 min-width: 0;
                 width: 100%;
                 flex: initial;
-                column-gap: 3px;
-                row-gap: 4px;
+            }
+
+            .tab-title {
+                display: none;
+            }
+
+            .tab-icon svg {
+                width: 18px;
+                height: 18px;
             }
 
             #tab-provider,
@@ -2948,8 +2967,46 @@
             }
 
             .tab-content {
-                padding: var(--space-4);
-                border-radius: var(--radius-lg);
+                padding: var(--space-3) var(--space-2);
+                border-radius: var(--radius-md);
+            }
+
+            .neu-card,
+            .pool-card,
+            .neu-details,
+            .backup-provider-details {
+                background: transparent !important;
+                box-shadow: none !important;
+                border: none !important;
+                border-bottom: 1px solid var(--border-divider) !important;
+                border-radius: 0 !important;
+                padding: 14px 2px !important;
+                margin-bottom: 0 !important;
+            }
+
+            .neu-card:last-child,
+            .pool-card:last-child,
+            .neu-details:last-child,
+            .backup-provider-details:last-child {
+                border-bottom: none !important;
+            }
+
+            .neu-details > summary,
+            .backup-provider-details > summary {
+                padding: 8px 0 !important;
+            }
+
+            .neu-details .details-body,
+            .backup-provider-body {
+                padding: 8px 0 4px !important;
+                background: transparent !important;
+            }
+
+            .table-responsive {
+                background: transparent !important;
+                box-shadow: none !important;
+                border: none !important;
+                padding: 0 !important;
             }
 
             .backup-server-table {
@@ -2966,16 +3023,24 @@
             .backup-server-table tbody {
                 display: flex;
                 flex-direction: column;
-                gap: 8px;
+                gap: 0;
             }
 
             .backup-server-table tbody tr:not(.backup-status-group-row) {
                 display: grid;
                 grid-template-columns: minmax(0, 1fr) auto;
                 gap: 8px 10px;
-                padding: 12px;
-                border-radius: var(--radius-md);
+                padding: 12px 2px;
+                background: transparent !important;
+                box-shadow: none !important;
+                border: none;
+                border-bottom: 1px solid var(--border-subtle);
+                border-radius: 0;
                 align-items: center;
+            }
+
+            .backup-server-table tbody tr:not(.backup-status-group-row):last-child {
+                border-bottom: none;
             }
 
             .backup-server-table tbody tr.backup-current-server-row {
@@ -2998,7 +3063,7 @@
             }
 
             .backup-server-table tbody tr:not(.backup-status-group-row) td:nth-child(1) {
-                grid-column: 1;
+                grid-column: 1 / -1;
                 grid-row: 1;
             }
 
@@ -3011,15 +3076,19 @@
 
             .backup-server-table tbody tr:not(.backup-status-group-row) td:nth-child(4) {
                 grid-column: 2;
-                grid-row: 1;
+                grid-row: 2;
                 justify-self: end;
                 text-align: right;
             }
 
             .backup-server-table tbody tr:not(.backup-status-group-row) td:nth-child(2) {
-                grid-column: 1 / -1;
+                grid-column: 1;
                 grid-row: 2;
                 font-size: 0.8rem;
+            }
+
+            .backup-switch-label {
+                display: none;
             }
 
             .backup-server-table tbody tr:not(.backup-status-group-row) td:nth-child(2):empty {
@@ -3501,13 +3570,13 @@
                         <span id="customMusicCountBadge" class="badge">0</span>
                     </h3>
                     <p class="subtitle" style="max-width: 780px;">
-                        Import an <code>.m3u</code> or <code>.m3u8</code> playlist file to add streams directly into the <code>MUSIC</code> category (Xtream API &amp; M3U).
+                        Import an <code>.m3u</code> or <code>.m3u8</code> playlist file to add streams directly into the <code>MUSIC | INTERNET</code> category (Xtream API &amp; M3U).
                     </p>
                 </div>
                 <div class="btn-group" style="align-items: center; flex-wrap: wrap;">
                     <input type="file" id="customMusicM3UFile" accept=".m3u,.m3u8,.txt" style="max-width: 260px;">
                     <button type="button" class="btn" id="btnUploadCustomMusic" onclick="uploadCustomMusicM3U()">
-                        <span>Import into MUSIC</span>
+                        <span>Import into MUSIC | INTERNET</span>
                     </button>
                     <button type="button" class="btn btn-secondary btn-sm" id="btnClearCustomMusic" onclick="clearCustomMusicChannels()" style="display: none;">
                         <span>Clear All</span>
@@ -5313,7 +5382,7 @@
             : (isTesting ? 'Checking connection...' : isQueued ? 'In queue' : 'Unknown');
         const actions = backup.isDefault ? '' : `
             <div class="backup-server-actions">
-                <button type="button" class="btn btn-test btn-sm" onclick="joinServer('${escapeHtml(escapeJs(backup.url))}', '${escapeHtml(escapeJs(backup.providerId))}')">${icon('zap', 13)} Switch</button>
+                <button type="button" class="btn btn-test btn-sm" onclick="joinServer('${escapeHtml(escapeJs(backup.url))}', '${escapeHtml(escapeJs(backup.providerId))}')" title="Switch" aria-label="Switch">${icon('zap', 14)}<span class="backup-switch-label"> Switch</span></button>
                 <button type="button" class="btn btn-danger btn-sm" onclick="deleteBackupServer(${providerIdx}, '${escapeHtml(escapeJs(backup.url))}', this)" title="Delete" aria-label="Delete">${icon('trash-2', 14)}</button>
             </div>
         `;
@@ -9236,7 +9305,8 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
     }
 
     function getEPGGuideCountry(categoryName, channelName = '') {
-        if (String(categoryName || '').trim().toUpperCase() === 'MUSIC') return 'MUSIC';
+        const catUpper = String(categoryName || '').trim().toUpperCase();
+        if (catUpper === 'MUSIC' || catUpper.startsWith('MUSIC |')) return 'MUSIC';
         for (const source of [categoryName, channelName]) {
             const tokens = String(source || '').replace(/^\[[^\]]+\]\s*/, '').split(/[|:/–—-]+/).map(token => token.trim()).filter(Boolean);
             for (const token of tokens) {
@@ -9251,6 +9321,7 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         const parts = String(name || '').split('|').map(part => part.trim()).filter(Boolean);
         while (parts.length > 1 && ['EU', 'AM', 'AR', 'AS', 'AF', 'VIP'].includes(parts[0].toUpperCase())) parts.shift();
         if (parts.length > 1 && getEPGGuideCountryCode(parts[0])) parts.shift();
+        if (parts.length > 1 && parts[0].toUpperCase() === 'MUSIC') parts.shift();
         return parts.join(' | ') || String(name || 'Other');
     }
 
@@ -9397,7 +9468,7 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
             const displayNum = isMusicView ? String(index + 1) : (stream.num || String(index + 1));
             const displayName = isMusicView ? (cleanMusicDisplayTitle(stream.name) || `Channel ${id}`) : (stream.name || `Channel ${id}`);
             const rowClasses = `epg-tv-channel-row ${isMusicView ? 'epg-tv-music-row' : ''} ${selected ? 'selected' : ''} ${epgGuideOnlyMissing && (epgGuideRevealUntil[id] || 0) > Date.now() ? 'epg-tv-row-found' : ''}`;
-            const innerHtml = `${isMusicView ? `<button type="button" class="epg-tv-music-delete-btn" data-delete-music-channel="${escapeHtml(id)}" title="Retirer définitivement ce canal de MUSIC">DELETE</button>` : ''}<span class="epg-tv-channel-number">${escapeHtml(displayNum)}</span>${logo ? `<img class="epg-tv-channel-logo" src="${escapeHtml(logo)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : '<span class="epg-tv-channel-logo" aria-hidden="true"></span>'}<div class="epg-tv-channel-name-wrap"><strong class="epg-tv-channel-name" title="${escapeHtml(stream.name || '')}">${escapeHtml(displayName)}${offsetBadge}${updatedLabel ? `<small style="display:block;font-size:10px;font-weight:400;color:var(--text-secondary);">ADMIN UPDATED · ${escapeHtml(updatedLabel)}</small>` : ''}</strong>${offsetControls}</div><div class="epg-tv-timeline">${timeline}</div>`;
+            const innerHtml = `${isMusicView ? `<button type="button" class="epg-tv-music-delete-btn" data-delete-music-channel="${escapeHtml(id)}" title="Retirer définitivement ce canal de MUSIC">DELETE</button>` : ''}<span class="epg-tv-channel-number">${escapeHtml(displayNum)}</span>${logo ? `<img class="epg-tv-channel-logo" src="${escapeHtml(logo)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">` : '<span class="epg-tv-channel-logo" aria-hidden="true"></span>'}<div class="epg-tv-channel-name-wrap"><strong class="epg-tv-channel-name" title="${escapeHtml(stream.name || '')}">${escapeHtml(displayName)}${offsetBadge}${updatedLabel ? `<small style="display:block;font-size:10px;font-weight:400;color:var(--text-secondary);">ADMIN UPDATED · ${escapeHtml(updatedLabel)}</small>` : ''}</strong>${offsetControls}</div><div class="epg-tv-timeline">${timeline}</div>`;
             return `<div role="button" tabindex="0" class="${rowClasses}" data-guide-stream="${escapeHtml(id)}">${innerHtml}</div>`;
         }).join('');
         rows.querySelectorAll('[data-delete-music-channel]').forEach(delBtn => delBtn.addEventListener('click', (event) => {
@@ -9905,9 +9976,13 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
             return `<div class="epg-tv-upcoming-item"><span>${escapeHtml(day)} · ${formatEPGTime(p.start)}–${formatEPGTime(p.end)}</span><strong>${escapeHtml(p.title)}</strong></div>`;
         }).join('')}</div>` : '';
         const logo = stream.stream_icon || stream.streamIcon || stream.icon || '';
+        const channelTitle = stream.name || 'Live channel';
         const channelInfo = `${getEPGGuideCountry(getEPGGuideCategoryName(stream), String(stream.name || ''))} · ${getEPGGuideSectionLabel(getEPGGuideCategoryName(stream)) || 'Provider channel'}${stream.num ? ` · #${stream.num}` : ''}`;
         const sourceFile = selected?.source_file ? ` · XMLTV: ${selected.source_file}` : '';
-        el('epgGuideProgramInfo').innerHTML = `<div style="display:flex;align-items:center;gap:10px;">${logo ? `<img class="epg-tv-channel-logo" src="${escapeHtml(logo)}" alt="" onerror="this.style.visibility='hidden'">` : ''}<span class="epg-tv-program-meta">${escapeHtml(channelInfo)}</span></div><h4>${escapeHtml(selected?.title || 'NO XMLTV INFORMATION')}</h4><div class="epg-tv-program-meta">${selected ? `${formatEPGTime(selected.start)}–${formatEPGTime(selected.end)}` : `No XMLTV programme in the current ${EPG_GUIDE_HOURS}-hour window`} · Preview plays automatically${escapeHtml(sourceFile)}</div><p>${escapeHtml(selected?.description || 'No programme description is available.')}</p>${upcomingHtml}`;
+        const timeLine = selected
+            ? `${formatEPGTime(selected.start)}–${formatEPGTime(selected.end)}${selected.title ? ` · ${selected.title}` : ''} · Preview plays automatically${sourceFile}`
+            : `No XMLTV programme in the current ${EPG_GUIDE_HOURS}-hour window · Preview plays automatically${sourceFile}`;
+        el('epgGuideProgramInfo').innerHTML = `<div class="epg-tv-program-grid"><div class="epg-tv-program-channel">${logo ? `<img class="epg-tv-program-logo" src="${escapeHtml(logo)}" alt="" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">` : ''}<div class="epg-tv-program-channel-text"><h4>${escapeHtml(channelTitle)}</h4><div class="epg-tv-program-meta">${escapeHtml(channelInfo)}</div></div></div><div class="epg-tv-program-epg"><div class="epg-tv-program-meta">${escapeHtml(timeLine)}</div><p>${escapeHtml(selected?.description || 'No programme description is available.')}</p>${upcomingHtml}</div></div>`;
     }
 
     function stopEPGGuidePreview() {
