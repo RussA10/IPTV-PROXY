@@ -150,16 +150,47 @@ func (c *Config) adminRoutes(r *gin.RouterGroup) {
 
 	// Static files from embedded FS
 	adminHandler := func(ctx *gin.Context) {
-		html, _ := webFS.ReadFile("web/admin.html")
+		raw, err := webFS.ReadFile("web/admin.html")
+		if err != nil {
+			ctx.String(http.StatusInternalServerError, "Failed to load admin UI")
+			return
+		}
+		rendered := bytes.ReplaceAll(raw, []byte("__ASSET_V__"), []byte(url.QueryEscape(serverStartTime)))
 		ctx.Header("Cache-Control", "no-cache, no-store, must-revalidate")
 		ctx.Header("Pragma", "no-cache")
 		ctx.Header("Expires", "0")
-		ctx.Data(http.StatusOK, "text/html; charset=utf-8", html)
+		ctx.Data(http.StatusOK, "text/html; charset=utf-8", rendered)
 	}
 	admin.GET("", adminHandler)
 	admin.GET("/", adminHandler)
 	admin.HEAD("", adminHandler)
 	admin.HEAD("/", adminHandler)
+
+	admin.GET("/assets/:file", func(ctx *gin.Context) {
+		name := path.Base(ctx.Param("file"))
+		if name == "" || name == "." || name == "/" {
+			ctx.Status(http.StatusNotFound)
+			return
+		}
+		data, err := webFS.ReadFile("web/" + name)
+		if err != nil {
+			ctx.Status(http.StatusNotFound)
+			return
+		}
+		contentType := "application/octet-stream"
+		switch path.Ext(name) {
+		case ".css":
+			contentType = "text/css; charset=utf-8"
+		case ".js":
+			contentType = "application/javascript; charset=utf-8"
+		case ".svg":
+			contentType = "image/svg+xml"
+		case ".json":
+			contentType = "application/json; charset=utf-8"
+		}
+		ctx.Header("Cache-Control", "public, max-age=86400")
+		ctx.Data(http.StatusOK, contentType, data)
+	})
 }
 
 func (c *Config) adminGetCategories(ctx *gin.Context) {
