@@ -174,6 +174,7 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 
 		// 1. Live Categories & Streams
 		includeVirtualMusic := c.ProxyConfig.Filters.IsAllowed("live", VirtualMusicCategoryName)
+		includeInternetMusic := c.ProxyConfig.Filters.IsAllowed("live", VirtualInternetMusicCategoryName)
 		seenMusicTrack := make(map[string]bool)
 		var musicTracks []m3u.Track
 		liveCat, err := client.GetLiveCategories()
@@ -275,7 +276,7 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 				}
 			}
 		}
-		if includeVirtualMusic && c.ProxyConfig != nil && c.ProxyConfig.Filters != nil {
+		if includeInternetMusic && c.ProxyConfig != nil && c.ProxyConfig.Filters != nil {
 			customMusic := c.ProxyConfig.Filters.GetCustomMusicChannels()
 			if len(customMusic) > 0 {
 				var baseProv config.ProviderItem
@@ -301,7 +302,7 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 						Name:          ch.Name,
 						Icon:          ch.Logo,
 						EPGChannelID:  ch.EPGID,
-						CategoryGroup: VirtualMusicCategoryName,
+						CategoryGroup: VirtualInternetMusicCategoryName,
 					})
 					track := m3u.Track{Name: ch.Name, Length: -1, Tags: nil}
 					if ch.EPGID != "" {
@@ -313,7 +314,7 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 					if ch.Logo != "" {
 						track.Tags = append(track.Tags, m3u.Tag{Name: "tvg-logo", Value: ch.Logo})
 					}
-					track.Tags = append(track.Tags, m3u.Tag{Name: "group-title", Value: VirtualMusicCategoryName})
+					track.Tags = append(track.Tags, m3u.Tag{Name: "group-title", Value: VirtualInternetMusicCategoryName})
 					track.URI = fmt.Sprintf("%s/%s%s/%s/%s%s", baseProv.XtreamBaseURL, livePrefix, baseProv.XtreamUser, baseProv.XtreamPassword, ch.ID, ext)
 					musicTracks = append(musicTracks, track)
 				}
@@ -900,6 +901,14 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 				})
 			}
 		}
+		if action == "get_live_categories" && c.ProxyConfig.Filters.IsAllowed("live", VirtualInternetMusicCategoryName) &&
+			c.ProxyConfig != nil && c.ProxyConfig.Filters != nil && len(c.ProxyConfig.Filters.GetCustomMusicChannels()) > 0 {
+			aggregated = append(aggregated, map[string]interface{}{
+				"category_id":   VirtualInternetMusicCategoryID,
+				"category_name": VirtualInternetMusicCategoryName,
+				"parent_id":     0,
+			})
+		}
 		resp = aggregated
 
 	case "get_live_streams", "get_vod_streams", "get_series":
@@ -925,6 +934,17 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 			musicList, musicTargets := c.buildVirtualMusicLiveStreams(enabled)
 			c.RegisterStreamTargetsBatch(musicTargets)
 			resp = musicList
+			break
+		}
+
+		if action == "get_live_streams" && catParam == VirtualInternetMusicCategoryID {
+			if !c.ProxyConfig.Filters.IsAllowed("live", VirtualInternetMusicCategoryName) {
+				resp = []map[string]interface{}{}
+				break
+			}
+			internetList, internetTargets := c.buildInternetMusicLiveStreams()
+			c.RegisterStreamTargetsBatch(internetTargets)
+			resp = internetList
 			break
 		}
 
@@ -1071,6 +1091,15 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 									list = append(list, musicList...)
 								}
 							}
+							if c.ProxyConfig.Filters.IsAllowed("live", VirtualInternetMusicCategoryName) {
+								internetList, internetTargets := c.buildInternetMusicLiveStreams()
+								if len(internetTargets) > 0 {
+									c.RegisterStreamTargetsBatch(internetTargets)
+								}
+								if len(internetList) > 0 {
+									list = append(list, internetList...)
+								}
+							}
 							c.MarkFullLiveCatalogLoaded()
 							resp = list
 						}
@@ -1165,6 +1194,15 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 						}
 						if len(musicList) > 0 {
 							aggregated = append(aggregated, musicList...)
+						}
+					}
+					if c.ProxyConfig.Filters.IsAllowed("live", VirtualInternetMusicCategoryName) {
+						internetList, internetTargets := c.buildInternetMusicLiveStreams()
+						if len(internetTargets) > 0 {
+							c.RegisterStreamTargetsBatch(internetTargets)
+						}
+						if len(internetList) > 0 {
+							aggregated = append(aggregated, internetList...)
 						}
 					}
 					c.MarkFullLiveCatalogLoaded()
@@ -2339,9 +2377,6 @@ func formatSeriesEpisodeLabel(seriesName, epTitle, seasonStr, epNumStr string) s
 }
 
 func (c *Config) hasAnyUpstreamMusicCategory(enabled []config.ProviderItem) bool {
-	if c != nil && c.ProxyConfig != nil && c.ProxyConfig.Filters != nil && len(c.ProxyConfig.Filters.GetCustomMusicChannels()) > 0 {
-		return true
-	}
 	for _, prov := range enabled {
 		client, errClient := getClientForProvider(prov)
 		if errClient != nil {
@@ -2466,7 +2501,24 @@ func (c *Config) buildVirtualMusicLiveStreams(enabled []config.ProviderItem) ([]
 		}
 	}
 
-	if c.ProxyConfig != nil && c.ProxyConfig.Filters != nil {
+	sort.SliceStable(result, func(i, j int) bool {
+		ni := strings.ToLower(strings.TrimSpace(jsonScalarToString(result[i]["name"])))
+		nj := strings.ToLower(strings.TrimSpace(jsonScalarToString(result[j]["name"])))
+		return ni < nj
+	})
+	for i := range result {
+		result[i]["num"] = i + 1
+	}
+
+	return result, targets
+}
+
+func (c *Config) buildInternetMusicLiveStreams() ([]map[string]interface{}, map[string]StreamRoutingTarget) {
+	result := []map[string]interface{}{}
+	targets := make(map[string]StreamRoutingTarget)
+	seen := make(map[string]bool)
+
+	if c != nil && c.ProxyConfig != nil && c.ProxyConfig.Filters != nil {
 		for _, ch := range c.ProxyConfig.Filters.GetCustomMusicChannels() {
 			if seen[ch.ID] {
 				continue
@@ -2484,7 +2536,7 @@ func (c *Config) buildVirtualMusicLiveStreams(enabled []config.ProviderItem) ([]
 				"stream_icon":         ch.Logo,
 				"epg_channel_id":      ch.EPGID,
 				"added":               "0",
-				"category_id":         VirtualMusicCategoryID,
+				"category_id":         VirtualInternetMusicCategoryID,
 				"custom_sid":          "",
 				"tv_archive":          0,
 				"direct_source":       "",
@@ -2498,7 +2550,7 @@ func (c *Config) buildVirtualMusicLiveStreams(enabled []config.ProviderItem) ([]
 				Name:          ch.Name,
 				Icon:          ch.Logo,
 				EPGChannelID:  ch.EPGID,
-				CategoryGroup: VirtualMusicCategoryName,
+				CategoryGroup: VirtualInternetMusicCategoryName,
 			}
 			result = append(result, item)
 		}

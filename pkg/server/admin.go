@@ -261,14 +261,17 @@ func (c *Config) adminGetCategories(ctx *gin.Context) {
 		}
 	}
 
-	if !hasMusicCategory && c.ProxyConfig != nil && c.ProxyConfig.Filters != nil && len(c.ProxyConfig.Filters.GetCustomMusicChannels()) > 0 {
-		hasMusicCategory = true
-	}
-
 	if hasMusicCategory && !hasExactMusicCategory {
 		allLive = append(allLive, CatItem{
 			ID:   VirtualMusicCategoryID,
 			Name: VirtualMusicCategoryName,
+		})
+	}
+
+	if c.ProxyConfig != nil && c.ProxyConfig.Filters != nil && len(c.ProxyConfig.Filters.GetCustomMusicChannels()) > 0 {
+		allLive = append(allLive, CatItem{
+			ID:   VirtualInternetMusicCategoryID,
+			Name: VirtualInternetMusicCategoryName,
 		})
 	}
 
@@ -550,7 +553,7 @@ func parseM3UMusicChannels(content string) []config.CustomMusicChannel {
 			metaPart := strings.TrimPrefix(line, "#EXTINF:")
 			// Title is after the last comma outside quotes, or simplest: after comma following attributes
 			if idx := strings.LastIndex(metaPart, ","); idx >= 0 {
-				ch.Name = strings.TrimSpace(metaPart[idx+1:])
+				ch.Name = config.CleanCustomMusicChannelName(metaPart[idx+1:])
 				metaPart = metaPart[:idx]
 			}
 			for _, m := range m3uAttrRe.FindAllStringSubmatch(metaPart, -1) {
@@ -563,7 +566,7 @@ func parseM3UMusicChannels(content string) []config.CustomMusicChannel {
 					ch.Logo = val
 				case "tvg-name":
 					if ch.Name == "" {
-						ch.Name = val
+						ch.Name = config.CleanCustomMusicChannelName(val)
 					}
 				}
 			}

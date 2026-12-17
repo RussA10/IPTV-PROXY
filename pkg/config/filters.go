@@ -7,12 +7,34 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 )
 
 const customMusicBaseID = 99000001
+
+var (
+	customMusicParensRe = regexp.MustCompile(`\s*\([^)]*\)`)
+	customMusicSpacesRe = regexp.MustCompile(`\s{2,}`)
+)
+
+// CleanCustomMusicChannelName strips parenthetical metadata (such as "(720p)" or "(1080p)")
+// from imported custom music channel names while keeping the rest of the title intact.
+func CleanCustomMusicChannelName(name string) string {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return ""
+	}
+	cleaned := customMusicParensRe.ReplaceAllString(trimmed, " ")
+	cleaned = customMusicSpacesRe.ReplaceAllString(cleaned, " ")
+	cleaned = strings.TrimSpace(cleaned)
+	if cleaned == "" {
+		return trimmed
+	}
+	return cleaned
+}
 
 type CustomMusicChannel struct {
 	ID    string `json:"id"`
@@ -73,6 +95,19 @@ func (f *Filters) Load() {
 	if err := json.Unmarshal(bytes, &f.Data); err != nil {
 		log.Printf("[iptv-proxy] error parsing filters file at %s: %v", f.Path, err)
 		return
+	}
+	cleanedAny := false
+	for i := range f.Data.CustomMusicChannels {
+		cleaned := CleanCustomMusicChannelName(f.Data.CustomMusicChannels[i].Name)
+		if cleaned != f.Data.CustomMusicChannels[i].Name {
+			f.Data.CustomMusicChannels[i].Name = cleaned
+			cleanedAny = true
+		}
+	}
+	if cleanedAny {
+		if err := f.saveUnlocked(); err != nil {
+			log.Printf("[iptv-proxy] error saving cleaned custom music channel names to %s: %v", f.Path, err)
+		}
 	}
 	log.Printf("[iptv-proxy] Loaded filters successfully from %s (%d live, %d vod, %d series allowed)",
 		f.Path, len(f.Data.AllowedLiveCategories), len(f.Data.AllowedVODCategories), len(f.Data.AllowedSeriesCategories))
@@ -193,7 +228,7 @@ func (f *Filters) AddCustomMusicChannels(channels []CustomMusicChannel) (int, in
 		if ch.URL == "" || existingURLs[ch.URL] {
 			continue
 		}
-		ch.Name = strings.TrimSpace(ch.Name)
+		ch.Name = CleanCustomMusicChannelName(ch.Name)
 		if ch.Name == "" {
 			ch.Name = fmt.Sprintf("Music Stream %d", nextID-customMusicBaseID+1)
 		}
