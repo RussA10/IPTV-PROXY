@@ -3268,12 +3268,51 @@ type CommitSummary struct {
 	Date    string `json:"date"`
 }
 
+func readGitCommitFromDir(p string) string {
+	headBytes, err := ioutil.ReadFile(filepath.Join(p, ".git", "HEAD"))
+	if err == nil {
+		head := strings.TrimSpace(string(headBytes))
+		if strings.HasPrefix(head, "ref:") {
+			refPath := strings.TrimSpace(strings.TrimPrefix(head, "ref:"))
+			if data, errR := ioutil.ReadFile(filepath.Join(p, ".git", filepath.FromSlash(refPath))); errR == nil {
+				s := strings.TrimSpace(string(data))
+				if len(s) >= 7 {
+					return s[:7]
+				}
+			}
+			if packed, errP := ioutil.ReadFile(filepath.Join(p, ".git", "packed-refs")); errP == nil {
+				for _, line := range strings.Split(string(packed), "\n") {
+					line = strings.TrimSpace(line)
+					if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "^") {
+						continue
+					}
+					fields := strings.Fields(line)
+					if len(fields) >= 2 && fields[1] == refPath && len(fields[0]) >= 7 {
+						return fields[0][:7]
+					}
+				}
+			}
+		} else if len(head) >= 7 && !strings.Contains(head, " ") {
+			return head[:7]
+		}
+	}
+	for _, branch := range []string{githubRepoBranch, "master"} {
+		gitRef := filepath.Join(p, ".git", "refs", "heads", branch)
+		if data, err := ioutil.ReadFile(gitRef); err == nil {
+			s := strings.TrimSpace(string(data))
+			if len(s) >= 7 {
+				return s[:7]
+			}
+		}
+	}
+	return ""
+}
+
 func getCurrentCommit() string {
-	// 1. Check container root /app_commit.txt
-	if data, err := ioutil.ReadFile("/app_commit.txt"); err == nil {
-		s := strings.TrimSpace(string(data))
-		if len(s) >= 7 && !strings.Contains(s, " ") && !strings.Contains(s, "ref:") {
-			return s[:7]
+	// 1. Check local and host-mounted repo paths (always reflects live git pull)
+	for _, p := range []string{".", "/host/root/iptv-proxy", "/host/root/IPTV-PROXY", "/host/home/iptv-proxy", "/host/home/IPTV-PROXY"} {
+		if sha := readGitCommitFromDir(p); sha != "" {
+			return sha
 		}
 	}
 	// 2. Check /data/commit.txt (synced runtime data)
@@ -3283,16 +3322,11 @@ func getCurrentCommit() string {
 			return s[:7]
 		}
 	}
-	// 3. Check local and host-mounted repo paths (main first, then master fallback)
-	for _, p := range []string{".", "/host/root/iptv-proxy", "/host/root/IPTV-PROXY", "/host/home/iptv-proxy", "/host/home/IPTV-PROXY"} {
-		for _, branch := range []string{githubRepoBranch, "master"} {
-			gitRef := filepath.Join(p, ".git", "refs", "heads", branch)
-			if data, err := ioutil.ReadFile(gitRef); err == nil {
-				s := strings.TrimSpace(string(data))
-				if len(s) >= 7 {
-					return s[:7]
-				}
-			}
+	// 3. Check container root /app_commit.txt
+	if data, err := ioutil.ReadFile("/app_commit.txt"); err == nil {
+		s := strings.TrimSpace(string(data))
+		if len(s) >= 7 && !strings.Contains(s, " ") && !strings.Contains(s, "ref:") {
+			return s[:7]
 		}
 	}
 	return "unknown"
