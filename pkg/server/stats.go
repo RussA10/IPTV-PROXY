@@ -24,13 +24,15 @@ type SystemLogEntry struct {
 type SystemLogBuffer struct {
 	mu      sync.RWMutex
 	entries []SystemLogEntry
+	head    int
+	count   int
 	partial string
 }
 
 // NewSystemLogBuffer creates a ring buffer and tees standard log output into it.
 func NewSystemLogBuffer() *SystemLogBuffer {
 	lb := &SystemLogBuffer{
-		entries: make([]SystemLogEntry, 0, maxSystemLogs),
+		entries: make([]SystemLogEntry, maxSystemLogs),
 	}
 	log.SetOutput(io.MultiWriter(os.Stderr, lb))
 	return lb
@@ -66,10 +68,13 @@ func (lb *SystemLogBuffer) Write(p []byte) (int, error) {
 			Level:     level,
 			Message:   line,
 		}
-		if len(lb.entries) >= maxSystemLogs {
-			lb.entries = append(lb.entries[1:], entry)
+		writeIdx := (lb.head + lb.count) % maxSystemLogs
+		if lb.count == maxSystemLogs {
+			lb.entries[lb.head] = entry
+			lb.head = (lb.head + 1) % maxSystemLogs
 		} else {
-			lb.entries = append(lb.entries, entry)
+			lb.entries[writeIdx] = entry
+			lb.count++
 		}
 	}
 	return len(p), nil
@@ -86,8 +91,8 @@ func (lb *SystemLogBuffer) Tail(n int, levelFilter string) []SystemLogEntry {
 	levelFilter = strings.ToUpper(strings.TrimSpace(levelFilter))
 
 	out := make([]SystemLogEntry, 0, n)
-	for i := len(lb.entries) - 1; i >= 0 && len(out) < n; i-- {
-		e := lb.entries[i]
+	for offset := lb.count - 1; offset >= 0 && len(out) < n; offset-- {
+		e := lb.entries[(lb.head+offset)%maxSystemLogs]
 		if levelFilter != "" && levelFilter != "ALL" && e.Level != levelFilter {
 			continue
 		}

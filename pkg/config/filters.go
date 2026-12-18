@@ -84,8 +84,28 @@ type FilterData struct {
 
 type Filters struct {
 	sync.RWMutex
-	Data FilterData
-	Path string
+	Data        FilterData
+	Path        string
+	upperLive   []string
+	upperVOD    []string
+	upperSeries []string
+}
+
+func toUpperSlice(src []string) []string {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make([]string, len(src))
+	for i, s := range src {
+		out[i] = strings.ToUpper(s)
+	}
+	return out
+}
+
+func (f *Filters) rebuildUpperCacheUnlocked() {
+	f.upperLive = toUpperSlice(f.Data.AllowedLiveCategories)
+	f.upperVOD = toUpperSlice(f.Data.AllowedVODCategories)
+	f.upperSeries = toUpperSlice(f.Data.AllowedSeriesCategories)
 }
 
 func NewFilters(path string) *Filters {
@@ -139,6 +159,7 @@ func (f *Filters) Load() {
 			log.Printf("[iptv-proxy] error saving cleaned custom music channel names to %s: %v", f.Path, err)
 		}
 	}
+	f.rebuildUpperCacheUnlocked()
 	log.Printf("[iptv-proxy] Loaded filters successfully from %s (%d live, %d vod, %d series allowed)",
 		f.Path, len(f.Data.AllowedLiveCategories), len(f.Data.AllowedVODCategories), len(f.Data.AllowedSeriesCategories))
 }
@@ -157,6 +178,7 @@ func (f *Filters) Save(data FilterData) error {
 		data.CustomImportBatches = append([]CustomImportBatch(nil), f.Data.CustomImportBatches...)
 	}
 	f.Data = data
+	f.rebuildUpperCacheUnlocked()
 
 	return f.saveUnlocked()
 }
@@ -566,11 +588,20 @@ func (f *Filters) IsAllowed(categoryType string, categoryName string) bool {
 	var allowedPrefixes []string
 	switch categoryType {
 	case "live":
-		allowedPrefixes = f.Data.AllowedLiveCategories
+		allowedPrefixes = f.upperLive
+		if len(allowedPrefixes) == 0 && len(f.Data.AllowedLiveCategories) > 0 {
+			allowedPrefixes = toUpperSlice(f.Data.AllowedLiveCategories)
+		}
 	case "vod":
-		allowedPrefixes = f.Data.AllowedVODCategories
+		allowedPrefixes = f.upperVOD
+		if len(allowedPrefixes) == 0 && len(f.Data.AllowedVODCategories) > 0 {
+			allowedPrefixes = toUpperSlice(f.Data.AllowedVODCategories)
+		}
 	case "series":
-		allowedPrefixes = f.Data.AllowedSeriesCategories
+		allowedPrefixes = f.upperSeries
+		if len(allowedPrefixes) == 0 && len(f.Data.AllowedSeriesCategories) > 0 {
+			allowedPrefixes = toUpperSlice(f.Data.AllowedSeriesCategories)
+		}
 	}
 
 	if len(allowedPrefixes) == 0 {
@@ -579,7 +610,7 @@ func (f *Filters) IsAllowed(categoryType string, categoryName string) bool {
 
 	nameUpper := strings.ToUpper(categoryName)
 	for _, prefix := range allowedPrefixes {
-		if strings.HasPrefix(nameUpper, strings.ToUpper(prefix)) {
+		if strings.HasPrefix(nameUpper, prefix) {
 			return true
 		}
 	}

@@ -19,6 +19,7 @@
 package server
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -401,9 +402,10 @@ func (c *Config) marshallIntoForUser(into *os.File, xtream bool, user, password 
 
 func (c *Config) marshallPlaylistIntoForUser(into *os.File, playlist *m3u.Playlist, xtream bool, user, password string) error {
 	filteredTrack := make([]m3u.Track, 0, len(playlist.Tracks))
+	bw := bufio.NewWriterSize(into, 64*1024)
 
 	ret := 0
-	into.WriteString("#EXTM3U\n") // nolint: errcheck
+	bw.WriteString("#EXTM3U\n") // nolint: errcheck
 	for i, track := range playlist.Tracks {
 		var buffer bytes.Buffer
 
@@ -424,12 +426,15 @@ func (c *Config) marshallPlaylistIntoForUser(into *os.File, playlist *m3u.Playli
 			continue
 		}
 
-		into.WriteString(fmt.Sprintf("%s, %s\n%s\n", buffer.String(), track.Name, uri)) // nolint: errcheck
+		bw.WriteString(fmt.Sprintf("%s, %s\n%s\n", buffer.String(), track.Name, uri)) // nolint: errcheck
 
 		filteredTrack = append(filteredTrack, track)
 	}
 	playlist.Tracks = filteredTrack
 
+	if err := bw.Flush(); err != nil {
+		return err
+	}
 	return into.Sync()
 }
 
@@ -894,6 +899,25 @@ func (c *Config) saveSeriesMetadataCacheAsync() {
 // LookupStreamMetadata looks up stored channel metadata (Name, EPGChannelID, etc.) for a stream ID.
 func (c *Config) LookupStreamMetadata(rawID string) (StreamRoutingTarget, bool) {
 	return c.LookupStreamMetadataByType("", rawID)
+}
+
+// SnapshotCategoryGroups returns a point-in-time map of stream ID -> CategoryGroup under a single RLock.
+func (c *Config) SnapshotCategoryGroups() map[string]string {
+	if c == nil {
+		return nil
+	}
+	c.streamRoutingLock.RLock()
+	defer c.streamRoutingLock.RUnlock()
+	if len(c.streamRoutingMap) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(c.streamRoutingMap)/4)
+	for k, v := range c.streamRoutingMap {
+		if v.CategoryGroup != "" {
+			out[k] = v.CategoryGroup
+		}
+	}
+	return out
 }
 
 // LookupStreamMetadataByType looks up stored metadata prioritizing a specific stream type ("live", "movie", "series").

@@ -10,7 +10,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -mod=vendor -ldflags="-s -w" -o iptv-proxy
 FROM alpine:3
 RUN apk add --no-cache ca-certificates util-linux ffmpeg && mkdir -p /data
 ENV DATA_DIR=/data
-ENV GOMEMLIMIT=512MiB
+ENV GOMEMLIMIT=896MiB
 VOLUME ["/data"]
 COPY --from=0 /app_commit.txt /
 COPY --from=0  /go/src/github.com/pierre-emmanuelJ/iptv-proxy/iptv-proxy /

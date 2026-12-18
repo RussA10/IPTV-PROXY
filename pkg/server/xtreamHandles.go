@@ -46,6 +46,7 @@ import (
 	"github.com/pierre-emmanuelJ/iptv-proxy/pkg/config"
 	xtreamapi "github.com/pierre-emmanuelJ/iptv-proxy/pkg/xtream-proxy"
 	uuid "github.com/satori/go.uuid"
+	xtream "github.com/tellytv/go.xtream-codes"
 )
 
 var (
@@ -109,8 +110,36 @@ type cacheMeta struct {
 	time.Time
 }
 
-var hlsChannelsRedirectURL map[string]url.URL = map[string]url.URL{}
+type hlsRedirectEntry struct {
+	target    url.URL
+	updatedAt time.Time
+}
+
+var hlsChannelsRedirectURL = map[string]hlsRedirectEntry{}
 var hlsChannelsRedirectURLLock = sync.RWMutex{}
+
+func setHlsRedirectEntries(entries map[string]url.URL) {
+	if len(entries) == 0 {
+		return
+	}
+	now := time.Now()
+	hlsChannelsRedirectURLLock.Lock()
+	if len(hlsChannelsRedirectURL) > 2048 {
+		cutoff := now.Add(-6 * time.Hour)
+		for k, v := range hlsChannelsRedirectURL {
+			if v.updatedAt.Before(cutoff) {
+				delete(hlsChannelsRedirectURL, k)
+			}
+		}
+		if len(hlsChannelsRedirectURL) > 4096 {
+			hlsChannelsRedirectURL = make(map[string]hlsRedirectEntry, len(entries))
+		}
+	}
+	for k, u := range entries {
+		hlsChannelsRedirectURL[k] = hlsRedirectEntry{target: u, updatedAt: now}
+	}
+	hlsChannelsRedirectURLLock.Unlock()
+}
 
 // In-memory cache for parsed m3u.Playlist objects across all authenticated users
 var rawPlaylistCache map[string]*m3u.Playlist = map[string]*m3u.Playlist{}
@@ -140,6 +169,9 @@ func (c *Config) cacheXtreamM3uForUser(playlist *m3u.Playlist, cacheName string,
 	if err := c.marshallPlaylistIntoForUser(f, playlist, true, user, password); err != nil {
 		return err
 	}
+	if prev, exists := xtreamM3uCache[cacheName]; exists && prev.string != "" && prev.string != path {
+		_ = os.Remove(prev.string)
+	}
 	xtreamM3uCache[cacheName] = cacheMeta{path, time.Now()}
 
 	return nil
@@ -161,6 +193,8 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 	if extension != "" {
 		ext = "." + extension
 	}
+
+	batchTargets := make(map[string]StreamRoutingTarget)
 
 	for provIdx, prov := range enabled {
 		client, err := getClientForProvider(prov)
@@ -199,7 +233,7 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 					epgID = c.epgEnricher.ResolveChannelEPGIDForIDs(origID, virtualID, streamName, epgID, epgGroup)
 				}
 
-				c.RegisterStreamTarget(virtualID, StreamRoutingTarget{
+				batchTargets[virtualID] = StreamRoutingTarget{
 					ProviderIndex: provIdx,
 					VirtualID:     virtualID,
 					OriginalID:    origID,
@@ -208,7 +242,7 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 					Icon:          streamIcon,
 					EPGChannelID:  epgID,
 					CategoryGroup: epgGroup,
-				})
+				}
 
 				track := m3u.Track{Name: streamName, Length: -1, URI: "", Tags: nil}
 				if epgID != "" {
@@ -225,28 +259,47 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 				return virtualID, track
 			}
 
-			for _, category := range liveCat {
+			type liveCatFlags struct {
+				displayName string
+				allowed     bool
+				music       bool
+			}
+			liveFlags := make([]liveCatFlags, len(liveCat))
+			liveResults := make([][]xtream.Stream, len(liveCat))
+			var liveWG sync.WaitGroup
+			liveSem := make(chan struct{}, 4)
+
+			for idx, category := range liveCat {
 				catDisplayName := category.Name
 				if len(enabled) > 1 {
 					catDisplayName = fmt.Sprintf("[%s] %s", prov.Name, category.Name)
 				}
 				isAllowedCat := c.ProxyConfig.Filters.IsAllowed("live", category.Name) || c.ProxyConfig.Filters.IsAllowed("live", catDisplayName)
 				isMusicCat := includeVirtualMusic && IsMusicCategoryName(category.Name)
+				liveFlags[idx] = liveCatFlags{displayName: catDisplayName, allowed: isAllowedCat, music: isMusicCat}
 				if !isAllowedCat && !isMusicCat {
 					continue
 				}
+				liveWG.Add(1)
+				go func(i int, catID string) {
+					defer liveWG.Done()
+					liveSem <- struct{}{}
+					defer func() { <-liveSem }()
+					if streams, errL := client.GetLiveStreams(catID); errL == nil {
+						liveResults[i] = streams
+					}
+				}(idx, fmt.Sprint(category.ID))
+			}
+			liveWG.Wait()
 
-				live, err := client.GetLiveStreams(fmt.Sprint(category.ID))
-				if err != nil {
-					continue
-				}
-
-				for _, stream := range live {
-					if isAllowedCat {
-						_, track := registerAndBuildTrack(stream.ID, stream.Name, stream.EPGChannelID, stream.Icon, category.Name, catDisplayName)
+			for idx, category := range liveCat {
+				fl := liveFlags[idx]
+				for _, stream := range liveResults[idx] {
+					if fl.allowed {
+						_, track := registerAndBuildTrack(stream.ID, stream.Name, stream.EPGChannelID, stream.Icon, category.Name, fl.displayName)
 						playlist.Tracks = append(playlist.Tracks, track)
 					}
-					if isMusicCat {
+					if fl.music {
 						virtualID, musicTrack := registerAndBuildTrack(stream.ID, stream.Name, stream.EPGChannelID, stream.Icon, category.Name, VirtualMusicCategoryName)
 						if !seenMusicTrack[virtualID] && !c.ProxyConfig.Filters.IsMusicChannelExcluded(virtualID) && !c.ProxyConfig.Filters.IsMusicChannelExcluded(fmt.Sprint(stream.ID)) {
 							seenMusicTrack[virtualID] = true
@@ -291,7 +344,7 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 						continue
 					}
 					seenMusicTrack[ch.ID] = true
-					c.RegisterStreamTarget(ch.ID, StreamRoutingTarget{
+					batchTargets[ch.ID] = StreamRoutingTarget{
 						ProviderIndex: -1,
 						VirtualID:     ch.ID,
 						OriginalID:    ch.ID,
@@ -300,7 +353,7 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 						Icon:          ch.Logo,
 						EPGChannelID:  ch.EPGID,
 						CategoryGroup: VirtualInternetMusicCategoryName,
-					})
+					}
 					track := m3u.Track{Name: ch.Name, Length: -1, Tags: nil}
 					if ch.EPGID != "" {
 						track.Tags = append(track.Tags, m3u.Tag{Name: "tvg-id", Value: ch.EPGID})
@@ -330,7 +383,12 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 		// 2. VOD Categories & Streams
 		vodCat, err := client.GetVideoOnDemandCategories()
 		if err == nil {
-			for _, category := range vodCat {
+			vodDisplayNames := make([]string, len(vodCat))
+			vodResults := make([][]xtream.Stream, len(vodCat))
+			var vodWG sync.WaitGroup
+			vodSem := make(chan struct{}, 4)
+
+			for idx, category := range vodCat {
 				catDisplayName := category.Name
 				if len(enabled) > 1 {
 					catDisplayName = fmt.Sprintf("[%s] %s", prov.Name, category.Name)
@@ -338,13 +396,22 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 				if !c.ProxyConfig.Filters.IsAllowed("vod", category.Name) && !c.ProxyConfig.Filters.IsAllowed("vod", catDisplayName) {
 					continue
 				}
+				vodDisplayNames[idx] = catDisplayName
+				vodWG.Add(1)
+				go func(i int, catID string) {
+					defer vodWG.Done()
+					vodSem <- struct{}{}
+					defer func() { <-vodSem }()
+					if vods, errV := client.GetVideoOnDemandStreams(catID); errV == nil {
+						vodResults[i] = vods
+					}
+				}(idx, fmt.Sprint(category.ID))
+			}
+			vodWG.Wait()
 
-				vods, err := client.GetVideoOnDemandStreams(fmt.Sprint(category.ID))
-				if err != nil {
-					continue
-				}
-
-				for _, vod := range vods {
+			for idx := range vodCat {
+				catDisplayName := vodDisplayNames[idx]
+				for _, vod := range vodResults[idx] {
 					track := m3u.Track{Name: vod.Name, Length: -1, URI: "", Tags: nil}
 					if vod.Name != "" {
 						track.Tags = append(track.Tags, m3u.Tag{Name: "tvg-name", Value: vod.Name})
@@ -365,14 +432,14 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 						virtualID = origID
 					}
 
-					c.RegisterStreamTarget(virtualID, StreamRoutingTarget{
+					batchTargets[virtualID] = StreamRoutingTarget{
 						ProviderIndex: provIdx,
 						VirtualID:     virtualID,
 						OriginalID:    origID,
 						StreamType:    "movie",
 						Name:          vod.Name,
 						Icon:          vod.Icon,
-					})
+					}
 
 					track.URI = fmt.Sprintf("%s/movie/%s/%s/%s%s", prov.XtreamBaseURL, prov.XtreamUser, prov.XtreamPassword, virtualID, ext)
 					playlist.Tracks = append(playlist.Tracks, track)
@@ -383,7 +450,12 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 		// 3. Series Categories & Streams
 		seriesCat, err := client.GetSeriesCategories()
 		if err == nil {
-			for _, category := range seriesCat {
+			seriesDisplayNames := make([]string, len(seriesCat))
+			seriesResults := make([][]xtream.SeriesInfo, len(seriesCat))
+			var seriesWG sync.WaitGroup
+			seriesSem := make(chan struct{}, 4)
+
+			for idx, category := range seriesCat {
 				catDisplayName := category.Name
 				if len(enabled) > 1 {
 					catDisplayName = fmt.Sprintf("[%s] %s", prov.Name, category.Name)
@@ -391,13 +463,22 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 				if !c.ProxyConfig.Filters.IsAllowed("series", category.Name) && !c.ProxyConfig.Filters.IsAllowed("series", catDisplayName) {
 					continue
 				}
+				seriesDisplayNames[idx] = catDisplayName
+				seriesWG.Add(1)
+				go func(i int, catID string) {
+					defer seriesWG.Done()
+					seriesSem <- struct{}{}
+					defer func() { <-seriesSem }()
+					if sList, errS := client.GetSeries(catID); errS == nil {
+						seriesResults[i] = sList
+					}
+				}(idx, fmt.Sprint(category.ID))
+			}
+			seriesWG.Wait()
 
-				seriesList, err := client.GetSeries(fmt.Sprint(category.ID))
-				if err != nil {
-					continue
-				}
-
-				for _, serie := range seriesList {
+			for idx := range seriesCat {
+				catDisplayName := seriesDisplayNames[idx]
+				for _, serie := range seriesResults[idx] {
 					track := m3u.Track{Name: serie.Name, Length: -1, URI: "", Tags: nil}
 					if serie.Name != "" {
 						track.Tags = append(track.Tags, m3u.Tag{Name: "tvg-name", Value: serie.Name})
@@ -418,7 +499,7 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 						virtualID = origID
 					}
 
-					c.RegisterStreamTarget(virtualID, StreamRoutingTarget{
+					batchTargets[virtualID] = StreamRoutingTarget{
 						ProviderIndex: provIdx,
 						VirtualID:     virtualID,
 						OriginalID:    origID,
@@ -426,7 +507,7 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 						Name:          serie.Name,
 						SeriesName:    serie.Name,
 						Icon:          serie.Cover,
-					})
+					}
 
 					track.URI = fmt.Sprintf("%s/series/%s/%s/%s%s", prov.XtreamBaseURL, prov.XtreamUser, prov.XtreamPassword, virtualID, ext)
 					playlist.Tracks = append(playlist.Tracks, track)
@@ -434,6 +515,8 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 			}
 		}
 	}
+
+	c.RegisterStreamTargetsBatch(batchTargets)
 
 	log.Printf("[iptv-proxy] Aggregated total tracks in playlist: %d", len(playlist.Tracks))
 	return playlist, nil
@@ -1071,6 +1154,10 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 			var list []map[string]interface{}
 			if errU := unmarshalJSONUseNumber(b, &list); errU == nil {
 				batchTargets := make(map[string]StreamRoutingTarget, len(list))
+				var catGroups map[string]string
+				if streamType == "live" {
+					catGroups = c.SnapshotCategoryGroups()
+				}
 				for _, item := range list {
 					rawID := jsonScalarToString(item[idKey])
 					var virtualID string
@@ -1096,8 +1183,8 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 						epgID = fmt.Sprint(ep)
 					}
 					categoryGroup := ""
-					if existing, ok := c.LookupStreamMetadata(virtualID); ok {
-						categoryGroup = existing.CategoryGroup
+					if catGroups != nil {
+						categoryGroup = catGroups[virtualID]
 					}
 					if streamType == "live" && c.epgEnricher != nil {
 						epgID = c.epgEnricher.ResolveChannelEPGIDForIDs(rawID, virtualID, chanName, epgID, categoryGroup)
@@ -1141,6 +1228,10 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 					var list []map[string]interface{}
 					if errU := unmarshalJSONUseNumber(b, &list); errU == nil {
 						singleBatch := make(map[string]StreamRoutingTarget, len(list))
+						var catGroups map[string]string
+						if streamType == "live" {
+							catGroups = c.SnapshotCategoryGroups()
+						}
 						for _, item := range list {
 							rawID := jsonScalarToString(item[idKey])
 							chanName := ""
@@ -1152,8 +1243,8 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 								epgID = fmt.Sprint(ep)
 							}
 							categoryGroup := ""
-							if existing, ok := c.LookupStreamMetadata(rawID); ok {
-								categoryGroup = existing.CategoryGroup
+							if catGroups != nil {
+								categoryGroup = catGroups[rawID]
 							}
 							if streamType == "live" && c.epgEnricher != nil {
 								epgID = c.epgEnricher.ResolveChannelEPGIDForIDs(rawID, rawID, chanName, epgID, categoryGroup)
@@ -1214,6 +1305,10 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 			} else {
 				var aggregated []map[string]interface{}
 				batchTargets := make(map[string]StreamRoutingTarget)
+				var catGroups map[string]string
+				if streamType == "live" {
+					catGroups = c.SnapshotCategoryGroups()
+				}
 				for provIdx, prov := range enabled {
 					client, errClient := getClientForProvider(prov)
 					if errClient != nil {
@@ -1264,8 +1359,8 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 							epgID = fmt.Sprint(ep)
 						}
 						categoryGroup := ""
-						if existing, ok := c.LookupStreamMetadata(virtualID); ok {
-							categoryGroup = existing.CategoryGroup
+						if catGroups != nil {
+							categoryGroup = catGroups[virtualID]
 						}
 						if streamType == "live" && c.epgEnricher != nil {
 							epgID = c.epgEnricher.ResolveChannelEPGIDForIDs(rawID, virtualID, chanName, epgID, categoryGroup)
@@ -1918,25 +2013,32 @@ func getHlsRedirectURL(token, channel string) (*url.URL, error) {
 
 	// Prioritize token match to keep multi-device stream sessions separate
 	if token != "" {
-		if u, ok := hlsChannelsRedirectURL[token]; ok {
+		if entry, ok := hlsChannelsRedirectURL[token]; ok {
+			u := entry.target
 			return &u, nil
 		}
 	}
 
-	url, ok := hlsChannelsRedirectURL[channel+".m3u8"]
+	entry, ok := hlsChannelsRedirectURL[channel+".m3u8"]
 	if !ok {
-		url, ok = hlsChannelsRedirectURL[channel]
+		entry, ok = hlsChannelsRedirectURL[channel]
 	}
 	if !ok {
 		return nil, errors.New("HLS redirect url not found")
 	}
 
-	return &url, nil
+	u := entry.target
+	return &u, nil
 }
 
 func (c *Config) hlsXtreamStream(ctx *gin.Context, oriURL *url.URL) {
+	var transport http.RoundTripper
+	if c.httpClient != nil {
+		transport = c.httpClient.Transport
+	}
 	client := &http.Client{
-		Transport: c.httpClient.Transport,
+		Transport: transport,
+		Timeout:   30 * time.Second,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -2031,18 +2133,19 @@ func (c *Config) hlsXtreamStream(ctx *gin.Context, oriURL *url.URL) {
 		}
 		id := ctx.Param("id")
 		baseID := strings.TrimSuffix(id, ".m3u8")
-		hlsChannelsRedirectURLLock.Lock()
-		hlsChannelsRedirectURL[id] = *location
-		hlsChannelsRedirectURL[baseID] = *location
-		hlsChannelsRedirectURL[baseID+".m3u8"] = *location
+		entries := map[string]url.URL{
+			id:               *location,
+			baseID:           *location,
+			baseID + ".m3u8": *location,
+		}
 		// Index by token from location path if present
 		locParts := strings.Split(strings.Trim(location.Path, "/"), "/")
 		for _, part := range locParts {
 			if len(part) >= 16 && part != baseID {
-				hlsChannelsRedirectURL[part] = *location
+				entries[part] = *location
 			}
 		}
-		hlsChannelsRedirectURLLock.Unlock()
+		setHlsRedirectEntries(entries)
 
 		chunkKey := location.String()
 		isPlaylist := strings.Contains(chunkKey, ".m3u8")
@@ -2076,7 +2179,7 @@ func (c *Config) hlsXtreamStream(ctx *gin.Context, oriURL *url.URL) {
 		}
 		defer hlsResp.Body.Close()
 
-		b, err := ioutil.ReadAll(hlsResp.Body)
+		b, err := ioutil.ReadAll(io.LimitReader(hlsResp.Body, 16*1024*1024))
 		if err != nil {
 			ctx.AbortWithError(http.StatusInternalServerError, err) // nolint: errcheck
 			return
@@ -2085,17 +2188,17 @@ func (c *Config) hlsXtreamStream(ctx *gin.Context, oriURL *url.URL) {
 		if isPlaylist {
 			body := c.rewriteM3U8Body(string(b), ctx, location)
 			// Map any chunk tokens in the playlist to this server location
+			tokenEntries := make(map[string]url.URL)
 			for _, line := range strings.Split(string(b), "\n") {
 				line = strings.TrimSpace(line)
 				if strings.HasPrefix(line, "/hls/") {
 					parts := strings.Split(strings.TrimPrefix(line, "/hls/"), "/")
 					if len(parts) >= 2 && parts[0] != "" {
-						hlsChannelsRedirectURLLock.Lock()
-						hlsChannelsRedirectURL[parts[0]] = *location
-						hlsChannelsRedirectURLLock.Unlock()
+						tokenEntries[parts[0]] = *location
 					}
 				}
 			}
+			setHlsRedirectEntries(tokenEntries)
 			mergeHttpHeader(ctx.Writer.Header(), hlsResp.Header)
 			ctx.Header("Access-Control-Allow-Origin", "*")
 			ctx.Header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
