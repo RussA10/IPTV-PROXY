@@ -147,6 +147,7 @@ func (c *Config) adminRoutes(r *gin.RouterGroup) {
 	admin.POST("/api/update", c.adminTriggerUpdate)
 	admin.GET("/api/update/logs", c.adminGetUpdateLogs)
 	admin.GET("/api/logs", c.adminGetLogs)
+	c.registerAdminV2Routes(admin)
 
 	// Static files from embedded FS
 	adminHandler := func(ctx *gin.Context) {

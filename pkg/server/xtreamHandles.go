@@ -901,13 +901,16 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 				})
 			}
 		}
-		if action == "get_live_categories" && c.ProxyConfig.Filters.IsAllowed("live", VirtualInternetMusicCategoryName) &&
-			c.ProxyConfig != nil && c.ProxyConfig.Filters != nil && len(c.ProxyConfig.Filters.GetCustomMusicChannels()) > 0 {
-			aggregated = append(aggregated, map[string]interface{}{
-				"category_id":   VirtualInternetMusicCategoryID,
-				"category_name": VirtualInternetMusicCategoryName,
-				"parent_id":     0,
-			})
+		if action == "get_live_categories" && c.ProxyConfig != nil && c.ProxyConfig.Filters != nil {
+			for _, sec := range c.ProxyConfig.Filters.GetCustomSections() {
+				if c.ProxyConfig.Filters.IsAllowed("live", sec) {
+					aggregated = append(aggregated, map[string]interface{}{
+						"category_id":   customCategoryID(sec),
+						"category_name": sec,
+						"parent_id":     0,
+					})
+				}
+			}
 		}
 		resp = aggregated
 
@@ -2513,6 +2516,19 @@ func (c *Config) buildVirtualMusicLiveStreams(enabled []config.ProviderItem) ([]
 	return result, targets
 }
 
+func customCategoryID(section string) string {
+	sec := strings.TrimSpace(section)
+	if sec == "" || strings.EqualFold(sec, VirtualInternetMusicCategoryName) {
+		return VirtualInternetMusicCategoryID
+	}
+	var h uint32 = 2166136261
+	for i := 0; i < len(sec); i++ {
+		h ^= uint32(sec[i])
+		h *= 16777619
+	}
+	return fmt.Sprintf("99%06d", h%1000000)
+}
+
 func (c *Config) buildInternetMusicLiveStreams() ([]map[string]interface{}, map[string]StreamRoutingTarget) {
 	result := []map[string]interface{}{}
 	targets := make(map[string]StreamRoutingTarget)
@@ -2524,6 +2540,11 @@ func (c *Config) buildInternetMusicLiveStreams() ([]map[string]interface{}, map[
 				continue
 			}
 			seen[ch.ID] = true
+			sec := strings.TrimSpace(ch.Category)
+			if sec == "" {
+				sec = VirtualInternetMusicCategoryName
+			}
+			catID := customCategoryID(sec)
 			var streamIDVal interface{} = ch.ID
 			if n, errConv := strconv.Atoi(ch.ID); errConv == nil {
 				streamIDVal = n
@@ -2536,7 +2557,7 @@ func (c *Config) buildInternetMusicLiveStreams() ([]map[string]interface{}, map[
 				"stream_icon":         ch.Logo,
 				"epg_channel_id":      ch.EPGID,
 				"added":               "0",
-				"category_id":         VirtualInternetMusicCategoryID,
+				"category_id":         catID,
 				"custom_sid":          "",
 				"tv_archive":          0,
 				"direct_source":       "",
@@ -2550,7 +2571,7 @@ func (c *Config) buildInternetMusicLiveStreams() ([]map[string]interface{}, map[
 				Name:          ch.Name,
 				Icon:          ch.Logo,
 				EPGChannelID:  ch.EPGID,
-				CategoryGroup: VirtualInternetMusicCategoryName,
+				CategoryGroup: sec,
 			}
 			result = append(result, item)
 		}

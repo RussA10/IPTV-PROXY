@@ -55,6 +55,7 @@ type ProxyConfig struct {
 	Filters              *Filters
 	Provider             *Provider
 	UserManager          *UserManager
+	Settings             *SettingsManager
 	BackupURLs           []string
 	Referer              string
 	UserAgent            string

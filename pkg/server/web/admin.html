@@ -1,13 +1,13 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="dark">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>IPTV Proxy Admin</title>
+    <title>IPTV Manager v2.0</title>
     <script>
         (function () {
             var STORAGE_KEY = 'iptv_proxy_theme';
-            var mode = 'system';
+            var mode = 'dark';
             try {
                 var saved = localStorage.getItem(STORAGE_KEY);
                 if (saved === 'light' || saved === 'dark' || saved === 'system') {
@@ -27,7 +27,9 @@
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <script defer src="https://cdn.jsdelivr.net/npm/mpegts.js@1.7.3/dist/mpegts.js"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/hls.js@1.5.15/dist/hls.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
     <link rel="stylesheet" href="/admin/assets/admin.css?v=__ASSET_V__">
+    <link rel="stylesheet" href="/admin/assets/admin_v2.css?v=__ASSET_V__">
 </head>
 <body>
 
@@ -39,8 +41,8 @@
                 <i data-icon="radio" data-size="24"></i>
             </div>
             <div class="header-title">
-                <h1>IPTV Proxy Admin</h1>
-                <p class="subtitle">Xtream Provider Failover Pool &amp; Channel Category Filters</p>
+                <h1>IPTV Manager <span class="v2-version-pill">v2.0</span></h1>
+                <p class="subtitle">Xtream Provider Failover Pool &amp; Control Center</p>
             </div>
         </div>
         <div class="header-actions">
@@ -60,6 +62,11 @@
                     </button>
                 </div>
 
+                <button type="button" class="btn btn-secondary btn-sm v2-bell-btn" id="v2BellBtn" onclick="openHealthAlertsShortcut()" title="Health Alerts &amp; Logs" aria-label="Health Alerts">
+                    <i data-icon="bell" data-size="15"></i>
+                    <span class="v2-bell-dot" id="v2BellDot" style="display:none;"></span>
+                </button>
+
                 <button type="button" class="btn btn-secondary btn-sm" onclick="reloadAll()" title="Reload data from server" aria-label="Refresh">
                     <i data-icon="refresh-cw" data-size="15"></i>
                 </button>
@@ -72,7 +79,7 @@
         </div>
     </header>
 
-    <!-- MAIN NAVIGATION BAR -->
+    <!-- MAIN NAVIGATION BAR (v2.0) -->
     <nav class="nav-bar" aria-label="Main Navigation">
         <div class="tabs-scroll-track" id="tabsScrollTrack">
             <button type="button" class="tab active" id="tab-provider" onclick="switchTab('provider')">
@@ -90,33 +97,41 @@
                 <span class="tab-title">Streams</span>
                 <span class="badge" id="streamsBadge">0</span>
             </button>
-            <button type="button" class="tab" id="tab-vpn" onclick="switchTab('vpn')">
-                <span class="tab-icon"><i data-icon="shield" data-size="16"></i></span>
-                <span class="tab-title">VPN</span>
-                <span class="badge" id="vpnBadge">OFF</span>
+            <button type="button" class="tab" id="tab-epg" onclick="switchTab('epg')">
+                <span class="tab-icon"><i data-icon="calendar" data-size="16"></i></span>
+                <span class="tab-title">EPG</span>
+                <span class="badge" id="epgBadge">0</span>
             </button>
-            <button type="button" class="tab" id="tab-logs" onclick="switchTab('logs')">
-                <span class="tab-icon"><i data-icon="scroll-text" data-size="16"></i></span>
-                <span class="tab-title">Logs</span>
-                <span class="badge" id="logsBadge">100</span>
-            </button>
-
-            <span class="nav-divider"></span>
-
             <button type="button" class="tab" id="tab-live" onclick="switchTab('live')">
                 <span class="tab-icon"><i data-icon="tv" data-size="16"></i></span>
-                <span class="tab-title">Live TV</span>
+                <span class="tab-title">Channels</span>
                 <span class="badge" id="liveBadge">0</span>
             </button>
             <button type="button" class="tab" id="tab-vod" onclick="switchTab('vod')">
                 <span class="tab-icon"><i data-icon="film" data-size="16"></i></span>
-                <span class="tab-title">Movies</span>
+                <span class="tab-title">Films</span>
                 <span class="badge" id="vodBadge">0</span>
             </button>
             <button type="button" class="tab" id="tab-series" onclick="switchTab('series')">
                 <span class="tab-icon"><i data-icon="clapperboard" data-size="16"></i></span>
                 <span class="tab-title">Series</span>
                 <span class="badge" id="seriesBadge">0</span>
+            </button>
+
+            <span class="nav-divider"></span>
+
+            <button type="button" class="tab" id="tab-vpn" onclick="switchTab('vpn')">
+                <span class="tab-icon"><i data-icon="shield" data-size="16"></i></span>
+                <span class="tab-title">VPN</span>
+                <span class="badge" id="vpnBadge">OFF</span>
+            </button>
+            <button type="button" class="tab" id="tab-statistics" onclick="switchTab('statistics')">
+                <span class="tab-icon"><i data-icon="bar-chart-2" data-size="16"></i></span>
+                <span class="tab-title">Statistics</span>
+            </button>
+            <button type="button" class="tab" id="tab-settings" onclick="switchTab('settings')">
+                <span class="tab-icon"><i data-icon="settings" data-size="16"></i></span>
+                <span class="tab-title">Settings</span>
             </button>
         </div>
     </nav>
@@ -217,7 +232,7 @@
             </button>
             <button type="button" class="live-subtab" id="liveSubBtn-music" onclick="switchLiveSubTab('music')">
                 <i data-icon="radio" data-size="14"></i>
-                <span>Custom Music</span>
+                <span>Custom</span>
             </button>
         </div>
 
@@ -266,29 +281,131 @@
         </div>
 
         <div id="liveSub-music" class="live-subpanel">
-        <!-- Custom MUSIC M3U / M3U8 Import Card -->
+        <!-- Custom M3U / M3U8 Import & Section Manager -->
         <div class="neu-card" id="customMusicCard">
             <div class="section-header" style="margin-bottom: var(--space-3);">
                 <div>
                     <h3 class="section-title" style="font-size: var(--text-card-title);">
-                        <span>🎵 Custom MUSIC M3U / M3U8 Import</span>
+                        <span>Custom M3U / M3U8 Import</span>
                         <span id="customMusicCountBadge" class="badge">0</span>
                     </h3>
                     <p class="subtitle" style="max-width: 780px;">
-                        Import an <code>.m3u</code> or <code>.m3u8</code> playlist file to add streams directly into the <code>MUSIC | INTERNET</code> category (Xtream API &amp; M3U).
+                        Import an <code>.m3u</code> or <code>.m3u8</code> playlist into an existing or new custom category (Xtream API &amp; M3U).
                     </p>
                 </div>
-                <div class="btn-group" style="align-items: center; flex-wrap: wrap;">
-                    <input type="file" id="customMusicM3UFile" accept=".m3u,.m3u8,.txt" style="max-width: 260px;">
-                    <button type="button" class="btn" id="btnUploadCustomMusic" onclick="uploadCustomMusicM3U()">
-                        <span>Import into MUSIC | INTERNET</span>
+                <div class="btn-group" style="align-items: center; flex-wrap: wrap; gap: 8px;">
+                    <input type="file" id="customMusicM3UFile" accept=".m3u,.m3u8,.txt" style="max-width: 240px;">
+                    <button type="button" class="btn" id="btnUploadCustomMusic" onclick="openCustomImportPrompt()">
+                        <i data-icon="arrow-up-circle" data-size="14"></i>
+                        <span>Import Playlist</span>
                     </button>
-                    <button type="button" class="btn btn-secondary btn-sm" id="btnClearCustomMusic" onclick="clearCustomMusicChannels()" style="display: none;">
+                    <button type="button" class="btn btn-secondary btn-sm" id="btnCheckAllCustomLinks" onclick="checkCustomLinks('', '')">
+                        <i data-icon="activity" data-size="14"></i>
+                        <span>Check All Links</span>
+                    </button>
+                    <button type="button" class="btn btn-danger btn-sm" id="btnClearCustomMusic" onclick="clearCustomMusicChannels()" style="display: none;">
                         <span>Clear All</span>
                     </button>
                 </div>
             </div>
-            <div id="customMusicChannelsList" style="display: none; max-height: 220px; overflow-y: auto; border-top: 1px solid var(--border-subtle, rgba(255,255,255,.08)); padding-top: var(--space-3);"></div>
+
+            <!-- Inline Import Destination Prompt -->
+            <div id="customImportPromptBox" class="neu-inset-box" style="display:none; padding: var(--space-4); margin-bottom: var(--space-4); border-radius: var(--radius-md); border: 1px solid var(--color-primary);">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: var(--space-3);">
+                    <strong style="color:var(--text-primary);">Choose Destination Section</strong>
+                    <button type="button" class="modal-close" onclick="closeCustomImportPrompt()" aria-label="Close"><i data-icon="x" data-size="15"></i></button>
+                </div>
+                <div class="v2-form-grid" style="margin-top:0;">
+                    <div class="form-group">
+                        <label class="switch-toggle" style="margin-bottom:8px;">
+                            <input type="radio" name="customImportMode" value="existing" checked onchange="toggleCustomImportMode()">
+                            <span>Import into existing section</span>
+                        </label>
+                        <select id="customImportExistingSelect" class="form-input">
+                            <option value="MUSIC | INTERNET">MUSIC | INTERNET</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label class="switch-toggle" style="margin-bottom:8px;">
+                            <input type="radio" name="customImportMode" value="new" onchange="toggleCustomImportMode()">
+                            <span>Create a new section</span>
+                        </label>
+                        <input type="text" id="customImportNewName" class="form-input" placeholder="e.g. RADIO | FR or SPORTS | CUSTOM" disabled>
+                    </div>
+                </div>
+                <div style="display:flex; justify-content:flex-end; gap:8px; margin-top: var(--space-3);">
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="closeCustomImportPrompt()">Cancel</button>
+                    <button type="button" class="btn btn-sm" id="btnConfirmCustomImport" onclick="confirmCustomImport()">
+                        <i data-icon="check" data-size="14"></i>
+                        <span>Confirm Import</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Sections & Upload History -->
+            <div style="margin-top: var(--space-3);">
+                <div class="v2-card-header" style="margin-bottom: var(--space-2);">
+                    <h4>Sections &amp; Upload History</h4>
+                    <span class="subtitle" id="customCheckStatusText"></span>
+                </div>
+                <div class="v2-table-scroll v2-custom-imports-scroll">
+                    <table class="v2-table v2-custom-imports-table">
+                        <thead>
+                            <tr>
+                                <th>Section</th>
+                                <th>File</th>
+                                <th>Date</th>
+                                <th>Total</th>
+                                <th>Online / Offline</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="customImportsTableBody">
+                            <tr><td colspan="6" class="v2-empty-cell">No custom imports yet.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Live Link-by-Link Check Progress (like Backup Servers) -->
+            <div id="customCheckProgress" class="backup-test-progress" style="display:none; margin-top: var(--space-4);"></div>
+
+            <!-- Imported Channels List -->
+            <div id="customChannelsSection" style="margin-top: var(--space-4);">
+                <div class="v2-card-header v2-card-header-wrap" style="margin-bottom: var(--space-2);">
+                    <div style="display:flex; align-items:center; gap:8px;">
+                        <h4>Imported Channels</h4>
+                        <span class="v2-badge live" id="customActiveSectionBadge">MUSIC | INTERNET</span>
+                    </div>
+                    <div class="v2-filter-row">
+                        <select id="customStatusFilter" class="form-input v2-compact-select" onchange="renderCustomChannelsList()">
+                            <option value="ALL">All Statuses</option>
+                            <option value="online">Online</option>
+                            <option value="offline">Offline</option>
+                            <option value="unchecked">Unchecked</option>
+                        </select>
+                        <input type="text" id="customChannelSearch" class="form-input v2-compact-input" placeholder="Search channel..." oninput="renderCustomChannelsList()">
+                    </div>
+                </div>
+                <div class="v2-table-scroll v2-custom-channels-scroll">
+                    <table class="v2-table v2-custom-channels-table">
+                        <thead>
+                            <tr>
+                                <th>Channel</th>
+                                <th>Section</th>
+                                <th>URL</th>
+                                <th>Status</th>
+                                <th>Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="customChannelsTableBody">
+                            <tr><td colspan="5" class="v2-empty-cell">No custom channels imported.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div id="customMusicChannelsList" style="display: none;"></div>
         </div>
         </div>
 
@@ -1107,6 +1224,612 @@
     </div>
 
     <!-- =========================================================
+         TAB 8: STATISTICS & ANALYTICS (v2.0)
+         ========================================================= -->
+    <div id="statisticsTab" class="tab-content">
+        <div class="section-header">
+            <div>
+                <h2 class="section-title">Proxy Statistics &amp; Telemetry</h2>
+                <p class="subtitle">Real-time proxy health, connection load, provider latency, and audience analytics.</p>
+            </div>
+            <div class="section-actions">
+                <div class="segmented-control" id="statsRangeControl">
+                    <button type="button" class="seg-btn active" data-range="24h" onclick="setStatsRange('24h')">24h</button>
+                    <button type="button" class="seg-btn" data-range="7d" onclick="setStatsRange('7d')">7d</button>
+                    <button type="button" class="seg-btn" data-range="30d" onclick="setStatsRange('30d')">30d</button>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" id="statsProbeBtn" onclick="probeStatsProviders()">
+                    <i data-icon="activity" data-size="14"></i>
+                    <span>Probe Servers</span>
+                </button>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="loadStatistics()">
+                    <i data-icon="refresh-cw" data-size="14"></i>
+                    <span>Refresh</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- A. Overview KPI Cards -->
+        <div class="v2-kpi-grid">
+            <div class="v2-kpi-card">
+                <div class="v2-kpi-top">
+                    <span class="v2-kpi-label">Active Connections</span>
+                    <span class="v2-kpi-icon emerald"><i data-icon="zap" data-size="16"></i></span>
+                </div>
+                <div class="v2-kpi-value" id="kpiActiveConn">0</div>
+                <div class="v2-kpi-sub" id="kpiActiveBreakdown">0 users · 0 Live · 0 VOD · 0 Series</div>
+                <div class="v2-progress-track">
+                    <div class="v2-progress-fill" id="kpiLoadBar" style="width: 0%;"></div>
+                </div>
+                <div class="v2-kpi-foot" id="kpiLoadLabel">0% of 0 capacity</div>
+            </div>
+
+            <div class="v2-kpi-card">
+                <div class="v2-kpi-top">
+                    <span class="v2-kpi-label">Global Uptime (30d)</span>
+                    <span class="v2-kpi-icon cyan"><i data-icon="check" data-size="16"></i></span>
+                </div>
+                <div class="v2-kpi-value" id="kpiUptimePct">100.0%</div>
+                <div class="v2-kpi-sub" id="kpiOnlineProviders">0 / 0 providers online</div>
+                <div class="v2-kpi-foot" id="kpiProxyUptime">Proxy uptime: 0m</div>
+            </div>
+
+            <div class="v2-kpi-card">
+                <div class="v2-kpi-top">
+                    <span class="v2-kpi-label">Average Latency</span>
+                    <span class="v2-kpi-icon amber"><i data-icon="activity" data-size="16"></i></span>
+                </div>
+                <div class="v2-kpi-value" id="kpiAvgLatency">-- ms</div>
+                <div class="v2-kpi-sub">Background auto-probing active</div>
+                <div class="v2-kpi-foot" id="kpiLatencyStatus">Nominal response time</div>
+            </div>
+
+            <div class="v2-kpi-card">
+                <div class="v2-kpi-top">
+                    <span class="v2-kpi-label">Catalog Health</span>
+                    <span class="v2-kpi-icon violet"><i data-icon="tv" data-size="16"></i></span>
+                </div>
+                <div class="v2-kpi-value" id="kpiCatalogTotal">0</div>
+                <div class="v2-kpi-sub" id="kpiCatalogBreakdown">0 Live · 0 Movies · 0 Series</div>
+                <div class="v2-kpi-foot" id="kpiCatalogErrors">0 recent stream errors</div>
+            </div>
+        </div>
+
+        <!-- B. Activity & Performance Charts -->
+        <div class="v2-charts-grid">
+            <div class="neu-card v2-chart-card v2-chart-wide">
+                <div class="v2-card-header">
+                    <div>
+                        <h3>Connections Activity</h3>
+                        <p class="subtitle">Concurrent stream peaks over time</p>
+                    </div>
+                </div>
+                <div class="v2-chart-wrap">
+                    <canvas id="statsActivityChart"></canvas>
+                </div>
+            </div>
+
+            <div class="neu-card v2-chart-card">
+                <div class="v2-card-header">
+                    <div>
+                        <h3>Traffic Breakdown</h3>
+                        <p class="subtitle">Live TV vs Movies vs Series</p>
+                    </div>
+                </div>
+                <div class="v2-chart-wrap v2-donut-wrap">
+                    <canvas id="statsTrafficChart"></canvas>
+                </div>
+            </div>
+
+            <div class="neu-card v2-chart-card v2-chart-full">
+                <div class="v2-card-header">
+                    <div>
+                        <h3>Provider Latency &amp; Stability</h3>
+                        <p class="subtitle">Primary vs Secondary response times (ms) &amp; availability</p>
+                    </div>
+                </div>
+                <div class="v2-chart-wrap" style="height: 220px;">
+                    <canvas id="statsLatencyChart"></canvas>
+                </div>
+            </div>
+        </div>
+
+        <!-- C. Rankings & Health Logs -->
+        <div class="v2-tables-grid">
+            <div class="neu-card v2-table-card">
+                <div class="v2-card-header">
+                    <div>
+                        <h3>Top Watched Content</h3>
+                        <p class="subtitle">Most streamed channels, movies &amp; series</p>
+                    </div>
+                </div>
+                <div class="v2-table-scroll">
+                    <table class="v2-table">
+                        <thead>
+                            <tr>
+                                <th>#</th>
+                                <th>Title</th>
+                                <th>Type</th>
+                                <th>Sessions</th>
+                                <th>Watch Time</th>
+                            </tr>
+                        </thead>
+                        <tbody id="statsTopContentBody">
+                            <tr><td colspan="5" class="v2-empty-cell">No viewing sessions recorded yet.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="neu-card v2-table-card">
+                <div class="v2-card-header">
+                    <div>
+                        <h3>User Activity</h3>
+                        <p class="subtitle">Recent connections, devices &amp; slot limits</p>
+                    </div>
+                </div>
+                <div class="v2-table-scroll">
+                    <table class="v2-table">
+                        <thead>
+                            <tr>
+                                <th>User</th>
+                                <th>Sessions</th>
+                                <th>Avg Duration</th>
+                                <th>Last IP / Device</th>
+                                <th>Limit Status</th>
+                            </tr>
+                        </thead>
+                        <tbody id="statsUserActivityBody">
+                            <tr><td colspan="5" class="v2-empty-cell">No user activity yet.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <div class="neu-card v2-table-card" id="statsHealthLogsCard">
+            <div class="v2-card-header v2-card-header-wrap">
+                <div>
+                    <h3>Health Logs &amp; Outage Alerts</h3>
+                    <p class="subtitle">Filterable history of provider timeouts, EPG failures, and stream errors</p>
+                </div>
+                <div class="v2-filter-row">
+                    <select id="healthLogLevelFilter" class="form-input v2-compact-select" onchange="renderHealthLogs()">
+                        <option value="ALL">All Levels</option>
+                        <option value="error">Errors</option>
+                        <option value="warn">Warnings</option>
+                        <option value="info">Info</option>
+                    </select>
+                    <select id="healthLogCatFilter" class="form-input v2-compact-select" onchange="renderHealthLogs()">
+                        <option value="ALL">All Categories</option>
+                        <option value="provider">Provider</option>
+                        <option value="epg">EPG</option>
+                        <option value="stream">Stream</option>
+                        <option value="system">System</option>
+                    </select>
+                    <input type="text" id="healthLogSearch" class="form-input v2-compact-input" placeholder="Search logs..." oninput="renderHealthLogs()">
+                </div>
+            </div>
+            <div class="v2-table-scroll">
+                <table class="v2-table">
+                    <thead>
+                        <tr>
+                            <th>Time</th>
+                            <th>Level</th>
+                            <th>Category</th>
+                            <th>Source</th>
+                            <th>Message</th>
+                        </tr>
+                    </thead>
+                    <tbody id="statsHealthLogsBody">
+                        <tr><td colspan="5" class="v2-empty-cell">No health events recorded.</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- =========================================================
+         TAB 9: SETTINGS CONTROL CENTER (v2.0)
+         ========================================================= -->
+    <div id="settingsTab" class="tab-content">
+        <div class="section-header">
+            <div>
+                <h2 class="section-title">Global Settings</h2>
+                <p class="subtitle">Configure appearance, proxy networking, EPG automation, alerts, and system maintenance.</p>
+            </div>
+            <div class="section-actions">
+                <span id="settingsSaveStatus" class="subtitle" style="display:none;">Saved</span>
+                <button type="button" class="btn" id="saveAllSettingsBtn" onclick="saveV2Settings()">
+                    <i data-icon="save" data-size="15"></i>
+                    <span>Save Settings</span>
+                </button>
+            </div>
+        </div>
+
+        <div class="v2-settings-shell">
+            <!-- Sidebar Navigation (Desktop) -->
+            <aside class="v2-settings-sidebar" aria-label="Settings Categories">
+                <button type="button" class="v2-settings-nav-item active" data-section="appearance" onclick="switchSettingsSection('appearance')">
+                    <i data-icon="sun" data-size="16"></i>
+                    <span>Appearance &amp; UI</span>
+                </button>
+                <button type="button" class="v2-settings-nav-item" data-section="proxy" onclick="switchSettingsSection('proxy')">
+                    <i data-icon="globe" data-size="16"></i>
+                    <span>Proxy &amp; Network</span>
+                </button>
+                <button type="button" class="v2-settings-nav-item" data-section="epg" onclick="switchSettingsSection('epg')">
+                    <i data-icon="calendar" data-size="16"></i>
+                    <span>EPG &amp; Catalog</span>
+                </button>
+                <button type="button" class="v2-settings-nav-item" data-section="notifications" onclick="switchSettingsSection('notifications')">
+                    <i data-icon="bell" data-size="16"></i>
+                    <span>Admin &amp; Alerts</span>
+                </button>
+                <button type="button" class="v2-settings-nav-item" data-section="system" onclick="switchSettingsSection('system')">
+                    <i data-icon="terminal" data-size="16"></i>
+                    <span>System &amp; Backup</span>
+                </button>
+            </aside>
+
+            <!-- Settings Panels (also acts as accordions on mobile) -->
+            <div class="v2-settings-panels">
+                <!-- A. Appearance & UI -->
+                <section class="neu-card v2-settings-panel active" id="settingsPanel-appearance">
+                    <button type="button" class="v2-accordion-trigger" onclick="switchSettingsSection('appearance')">
+                        <span>Appearance &amp; UI</span>
+                        <i data-icon="chevron-down" data-size="16"></i>
+                    </button>
+                    <div class="v2-settings-body">
+                        <h3 class="v2-panel-title">Appearance &amp; Interface</h3>
+                        <p class="subtitle">Customize theme mode, emerald/mint accents, table density, and time formatting.</p>
+
+                        <div class="v2-form-grid">
+                            <div class="form-group">
+                                <label for="setAppTheme">Theme Mode</label>
+                                <select id="setAppTheme" class="form-input" onchange="previewAppearanceChange()">
+                                    <option value="dark">Dark Mode (Default)</option>
+                                    <option value="light">Light Mode</option>
+                                    <option value="system">System Preference</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label for="setAppAccent">Primary Accent Color</label>
+                                <select id="setAppAccent" class="form-input" onchange="previewAppearanceChange()">
+                                    <option value="emerald">Emerald / Mint (Default)</option>
+                                    <option value="cyan">Ocean Cyan</option>
+                                    <option value="violet">Royal Violet</option>
+                                    <option value="amber">Warm Amber</option>
+                                    <option value="rose">Coral Rose</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label for="setAppDensity">Table &amp; Card Density</label>
+                                <select id="setAppDensity" class="form-input" onchange="previewAppearanceChange()">
+                                    <option value="comfortable">Comfortable</option>
+                                    <option value="compact">Compact (High Density)</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label for="setAppTimeFormat">Time Format</label>
+                                <select id="setAppTimeFormat" class="form-input">
+                                    <option value="24h">24-hour (14:30)</option>
+                                    <option value="12h">12-hour (2:30 PM)</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label for="setAppTimezone">Timezone (EPG &amp; Logs)</label>
+                                <select id="setAppTimezone" class="form-input">
+                                    <option value="Local">Browser / Server Local</option>
+                                    <option value="UTC">UTC</option>
+                                    <option value="America/New_York">America/New_York</option>
+                                    <option value="America/Toronto">America/Toronto</option>
+                                    <option value="Europe/Paris">Europe/Paris</option>
+                                    <option value="Europe/London">Europe/London</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- B. Proxy & Network -->
+                <section class="neu-card v2-settings-panel" id="settingsPanel-proxy">
+                    <button type="button" class="v2-accordion-trigger" onclick="switchSettingsSection('proxy')">
+                        <span>Proxy &amp; Network</span>
+                        <i data-icon="chevron-down" data-size="16"></i>
+                    </button>
+                    <div class="v2-settings-body">
+                        <h3 class="v2-panel-title">Proxy &amp; Network</h3>
+                        <p class="subtitle">Background server monitoring, stream buffering, and access control rules.</p>
+
+                        <div class="v2-form-grid">
+                            <div class="form-group">
+                                <label for="setProxyMonitorInterval">Auto-Monitor Frequency</label>
+                                <select id="setProxyMonitorInterval" class="form-input">
+                                    <option value="1">Every 1 minute</option>
+                                    <option value="5">Every 5 minutes (Default)</option>
+                                    <option value="15">Every 15 minutes</option>
+                                    <option value="30">Every 30 minutes</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label for="setProxyLatencyAlert">Slow Server Threshold (ms)</label>
+                                <input type="number" id="setProxyLatencyAlert" class="form-input" min="100" max="10000" value="800">
+                            </div>
+                            <div class="form-group">
+                                <label for="setProxyStreamTimeout">Stream Timeout (seconds)</label>
+                                <input type="number" id="setProxyStreamTimeout" class="form-input" min="3" max="120" value="15">
+                            </div>
+                            <div class="form-group">
+                                <label for="setProxyReconnectRetries">Auto-Reconnect Retries</label>
+                                <input type="number" id="setProxyReconnectRetries" class="form-input" min="0" max="10" value="3">
+                            </div>
+                            <div class="form-group">
+                                <label for="setProxyDefaultMaxConn">Default Max Connections (New Users)</label>
+                                <input type="number" id="setProxyDefaultMaxConn" class="form-input" min="0" max="50" value="2">
+                            </div>
+                            <div class="form-group" style="justify-content: flex-end;">
+                                <label class="switch-toggle" style="margin-top: 22px;">
+                                    <input type="checkbox" id="setProxyDetailedLog" checked>
+                                    <span>Detailed Access Logging</span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div class="v2-form-grid" style="margin-top: var(--space-4);">
+                            <div class="form-group">
+                                <label for="setProxyIpWhitelist">IP Whitelist (comma or newline separated)</label>
+                                <textarea id="setProxyIpWhitelist" class="form-input" rows="3" placeholder="e.g. 192.168.1.0/24, 10.0.0.5"></textarea>
+                            </div>
+                            <div class="form-group">
+                                <label for="setProxyIpBlacklist">IP Blacklist (comma or newline separated)</label>
+                                <textarea id="setProxyIpBlacklist" class="form-input" rows="3" placeholder="e.g. 203.0.113.42"></textarea>
+                            </div>
+                            <div class="form-group">
+                                <label for="setProxyAllowedUA">Allowed User-Agents (leave empty to allow all)</label>
+                                <textarea id="setProxyAllowedUA" class="form-input" rows="3" placeholder="e.g. TiviMate, MYTVOnline, VLC"></textarea>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- C. EPG & Catalog -->
+                <section class="neu-card v2-settings-panel" id="settingsPanel-epg">
+                    <button type="button" class="v2-accordion-trigger" onclick="switchSettingsSection('epg')">
+                        <span>EPG &amp; Catalog</span>
+                        <i data-icon="chevron-down" data-size="16"></i>
+                    </button>
+                    <div class="v2-settings-body">
+                        <div class="v2-card-header" style="margin-bottom: var(--space-4);">
+                            <div>
+                                <h3 class="v2-panel-title">EPG &amp; Catalog Automation</h3>
+                                <p class="subtitle">Schedule M3U/XMLTV sync, offline cleanup, and cache retention.</p>
+                            </div>
+                            <button type="button" class="btn btn-secondary btn-sm" onclick="forceSyncEPGFromSettings()">
+                                <i data-icon="refresh-cw" data-size="14"></i>
+                                <span>Force Sync Now</span>
+                            </button>
+                        </div>
+
+                        <div class="v2-form-grid">
+                            <div class="form-group">
+                                <label for="setEpgSyncInterval">Auto-Sync Interval</label>
+                                <select id="setEpgSyncInterval" class="form-input">
+                                    <option value="6">Every 6 hours</option>
+                                    <option value="12">Every 12 hours (Default)</option>
+                                    <option value="24">Every 24 hours</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label for="setEpgAutoHideOffline">Auto-Hide Offline Channels (after X checks)</label>
+                                <input type="number" id="setEpgAutoHideOffline" class="form-input" min="0" max="20" value="3">
+                            </div>
+                            <div class="form-group">
+                                <label for="setEpgCategoryRule">Category Naming Rule</label>
+                                <select id="setEpgCategoryRule" class="form-input">
+                                    <option value="none">Keep Original</option>
+                                    <option value="titlecase">Title Case</option>
+                                    <option value="uppercase">UPPERCASE</option>
+                                    <option value="strip_prefix">Strip Country Prefix</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label for="setEpgCacheTTL">EPG &amp; Logo Cache TTL (hours)</label>
+                                <input type="number" id="setEpgCacheTTL" class="form-input" min="1" max="168" value="24">
+                            </div>
+                            <div class="form-group" style="justify-content: flex-end;">
+                                <label class="switch-toggle" style="margin-top: 22px;">
+                                    <input type="checkbox" id="setEpgDeduplicate">
+                                    <span>Auto-Deduplicate Channels</span>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- D. Admin & Notifications -->
+                <section class="neu-card v2-settings-panel" id="settingsPanel-notifications">
+                    <button type="button" class="v2-accordion-trigger" onclick="switchSettingsSection('notifications')">
+                        <span>Admin &amp; Alerts</span>
+                        <i data-icon="chevron-down" data-size="16"></i>
+                    </button>
+                    <div class="v2-settings-body">
+                        <h3 class="v2-panel-title">Admin Access &amp; Webhook Alerts</h3>
+                        <p class="subtitle">Manage API tokens and receive instant alerts on Discord, Telegram, or custom webhooks.</p>
+
+                        <div class="v2-subsection">
+                            <div class="v2-card-header">
+                                <h4>Webhook Notifications</h4>
+                                <div style="display:flex; gap:10px; align-items:center;">
+                                    <label class="switch-toggle">
+                                        <input type="checkbox" id="setNotifEnabled">
+                                        <span>Enable Alerts</span>
+                                    </label>
+                                    <button type="button" class="btn btn-secondary btn-sm" onclick="testV2Webhook()">
+                                        <i data-icon="zap" data-size="14"></i>
+                                        <span>Test Alert</span>
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="v2-form-grid" style="margin-top: var(--space-3);">
+                                <div class="form-group">
+                                    <label for="setNotifDiscord">Discord Webhook URL</label>
+                                    <input type="url" id="setNotifDiscord" class="form-input" placeholder="https://discord.com/api/webhooks/...">
+                                </div>
+                                <div class="form-group">
+                                    <label for="setNotifTgToken">Telegram Bot Token</label>
+                                    <input type="text" id="setNotifTgToken" class="form-input" placeholder="123456:ABC-DEF...">
+                                </div>
+                                <div class="form-group">
+                                    <label for="setNotifTgChat">Telegram Chat ID</label>
+                                    <input type="text" id="setNotifTgChat" class="form-input" placeholder="-1001234567890">
+                                </div>
+                                <div class="form-group">
+                                    <label for="setNotifCustomWebhook">Custom Webhook URL (JSON POST)</label>
+                                    <input type="url" id="setNotifCustomWebhook" class="form-input" placeholder="https://hooks.example.com/iptv">
+                                </div>
+                                <div class="form-group">
+                                    <label for="setNotifPeakThreshold">Peak Connection Alert Threshold (%)</label>
+                                    <input type="number" id="setNotifPeakThreshold" class="form-input" min="10" max="100" value="80">
+                                </div>
+                                <div class="form-group" style="display:flex; flex-direction:column; gap:8px; justify-content:center;">
+                                    <label class="switch-toggle">
+                                        <input type="checkbox" id="setNotifProviderDown" checked>
+                                        <span>Alert when Provider goes Offline</span>
+                                    </label>
+                                    <label class="switch-toggle">
+                                        <input type="checkbox" id="setNotifEpgFail" checked>
+                                        <span>Alert on EPG Sync Failure</span>
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="v2-subsection">
+                            <div class="v2-card-header">
+                                <h4>API Keys &amp; Access Tokens</h4>
+                                <div style="display:flex; gap:8px;">
+                                    <input type="text" id="newApiKeyName" class="form-input v2-compact-input" placeholder="Token name (e.g. Home Assistant)">
+                                    <button type="button" class="btn btn-sm" onclick="createV2ApiKey()">
+                                        <i data-icon="plus" data-size="14"></i>
+                                        <span>Generate Key</span>
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="v2-table-scroll" style="margin-top: var(--space-3);">
+                                <table class="v2-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Name</th>
+                                            <th>Token</th>
+                                            <th>Created</th>
+                                            <th>Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="v2ApiKeysBody">
+                                        <tr><td colspan="4" class="v2-empty-cell">No API keys created yet.</td></tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- E. System, Backup & Maintenance -->
+                <section class="neu-card v2-settings-panel" id="settingsPanel-system">
+                    <button type="button" class="v2-accordion-trigger" onclick="switchSettingsSection('system')">
+                        <span>System &amp; Backup</span>
+                        <i data-icon="chevron-down" data-size="16"></i>
+                    </button>
+                    <div class="v2-settings-body">
+                        <h3 class="v2-panel-title">System Health, Backup &amp; Logs</h3>
+                        <p class="subtitle">Live container/server resource usage, 1-click JSON backup, and filterable system logs.</p>
+
+                        <!-- Server Resource Cards -->
+                        <div class="v2-sys-grid">
+                            <div class="v2-sys-card">
+                                <span class="v2-kpi-label">CPU &amp; Runtime</span>
+                                <strong id="sysCpuVal">--</strong>
+                                <span class="subtitle" id="sysGoInfo">Go --</span>
+                            </div>
+                            <div class="v2-sys-card">
+                                <span class="v2-kpi-label">Memory (RAM Heap)</span>
+                                <strong id="sysRamVal">-- MB</strong>
+                                <span class="subtitle" id="sysRamSys">Sys: -- MB</span>
+                            </div>
+                            <div class="v2-sys-card">
+                                <span class="v2-kpi-label">Disk Usage</span>
+                                <strong id="sysDiskVal">-- GB</strong>
+                                <div class="v2-progress-track" style="margin-top:6px;">
+                                    <div class="v2-progress-fill" id="sysDiskBar" style="width:0%;"></div>
+                                </div>
+                            </div>
+                            <div class="v2-sys-card">
+                                <span class="v2-kpi-label">Uptime</span>
+                                <strong id="sysUptimeVal">--</strong>
+                                <span class="subtitle" id="sysOsVal">--</span>
+                            </div>
+                        </div>
+
+                        <!-- Backup & Restore -->
+                        <div class="v2-subsection">
+                            <div class="v2-card-header v2-card-header-wrap">
+                                <div>
+                                    <h4>Backup &amp; Restore</h4>
+                                    <p class="subtitle">Export or restore settings, providers, and user accounts as JSON.</p>
+                                </div>
+                                <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+                                    <label class="switch-toggle">
+                                        <input type="checkbox" id="setSysAutoBackup">
+                                        <span>Scheduled Backup</span>
+                                    </label>
+                                    <button type="button" class="btn btn-secondary btn-sm" onclick="exportV2Backup()">
+                                        <i data-icon="copy" data-size="14"></i>
+                                        <span>Export JSON</span>
+                                    </button>
+                                    <label class="btn btn-sm" style="cursor:pointer; margin:0;">
+                                        <i data-icon="arrow-up-circle" data-size="14"></i>
+                                        <span>Import JSON</span>
+                                        <input type="file" id="importBackupFile" accept=".json" style="display:none;" onchange="importV2Backup(event)">
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Real-Time System Logs -->
+                        <div class="v2-subsection">
+                            <div class="v2-card-header v2-card-header-wrap">
+                                <div>
+                                    <h4>System Logs</h4>
+                                    <p class="subtitle">Real-time application logs with level filters</p>
+                                </div>
+                                <div class="v2-filter-row">
+                                    <select id="sysLogLevelFilter" class="form-input v2-compact-select" onchange="loadV2SystemLogs()">
+                                        <option value="ALL">ALL</option>
+                                        <option value="INFO">INFO</option>
+                                        <option value="WARN">WARN</option>
+                                        <option value="ERROR">ERROR</option>
+                                    </select>
+                                    <button type="button" class="btn btn-secondary btn-sm" onclick="loadV2SystemLogs()">
+                                        <i data-icon="refresh-cw" data-size="14"></i>
+                                        <span>Refresh</span>
+                                    </button>
+                                    <button type="button" class="btn btn-secondary btn-sm" onclick="downloadV2SystemLogs()">
+                                        <span>Download .log</span>
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="v2-sys-logs-box mono" id="v2SysLogsBox">
+                                Loading system logs...
+                            </div>
+                        </div>
+                    </div>
+                </section>
+            </div>
+        </div>
+    </div>
+
+    <!-- =========================================================
          TAB 8: CONTAINER LOGS
          ========================================================= -->
     <div id="logsTab" class="tab-content">
@@ -1544,6 +2267,7 @@
 </div>
 
     <script defer src="/admin/assets/admin.js?v=__ASSET_V__"></script>
+    <script defer src="/admin/assets/admin_v2.js?v=__ASSET_V__"></script>
 
 </body>
 </html>
