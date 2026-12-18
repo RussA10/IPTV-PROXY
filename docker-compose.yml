@@ -11,6 +11,8 @@ services:
     volumes:
       # Persistent storage for provider.json, users.json, and filters.json across restarts & updates
       - ./data:/data
+      # Mount .git read-only so the UI always detects the exact installed commit
+      - ./.git:/.git:ro
       # Mount Docker socket to enable 1-Click Update from the Web Admin dashboard
       - /var/run/docker.sock:/var/run/docker.sock
     environment:
