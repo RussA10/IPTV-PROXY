@@ -130,9 +130,6 @@ func (c *Config) cacheXtreamM3uForUser(playlist *m3u.Playlist, cacheName string,
 	xtreamM3uCacheLock.Lock()
 	defer xtreamM3uCacheLock.Unlock()
 
-	tmp := *c
-	tmp.playlist = playlist
-
 	path := filepath.Join(os.TempDir(), uuid.NewV4().String()+".iptv-proxy.m3u")
 	f, err := os.Create(path)
 	if err != nil {
@@ -140,7 +137,7 @@ func (c *Config) cacheXtreamM3uForUser(playlist *m3u.Playlist, cacheName string,
 	}
 	defer f.Close()
 
-	if err := tmp.marshallIntoForUser(f, true, user, password); err != nil {
+	if err := c.marshallPlaylistIntoForUser(f, playlist, true, user, password); err != nil {
 		return err
 	}
 	xtreamM3uCache[cacheName] = cacheMeta{path, time.Now()}
@@ -687,6 +684,79 @@ func (c *Config) xtreamApiGet(ctx *gin.Context) {
 
 }
 
+const (
+	VirtualWatchlistCategoryName     = "★ WATCHLIST"
+	VirtualWatchlistVODCategoryID    = "999901"
+	VirtualWatchlistSeriesCategoryID = "999902"
+)
+
+func (c *Config) buildWatchlistXtreamItems(enabled []config.ProviderItem, itemType string, catID string) []map[string]interface{} {
+	if c.ProxyConfig == nil || c.ProxyConfig.Filters == nil {
+		return nil
+	}
+	wl := c.ProxyConfig.Filters.GetWatchlist(itemType)
+	if len(wl) == 0 {
+		return nil
+	}
+	wantIDs := make(map[string]config.WatchlistItem, len(wl))
+	for _, it := range wl {
+		wantIDs[it.ID] = it
+	}
+
+	var result []map[string]interface{}
+	seen := make(map[string]bool)
+	idKey := "stream_id"
+	action := "get_vod_streams"
+	if itemType == "series" {
+		idKey = "series_id"
+		action = "get_series"
+	}
+
+	for provIdx, prov := range enabled {
+		client, err := getClientForProvider(prov)
+		if err != nil {
+			continue
+		}
+		subResp, _, errA := client.Action(c.ProxyConfig, action, url.Values{})
+		if errA != nil {
+			continue
+		}
+		b, _ := json.Marshal(subResp)
+		var list []map[string]interface{}
+		if errU := unmarshalJSONUseNumber(b, &list); errU != nil {
+			continue
+		}
+		for _, item := range list {
+			rawID := jsonScalarToString(item[idKey])
+			vID := rawID
+			if provIdx > 0 {
+				if num, errP := strconv.Atoi(rawID); errP == nil {
+					vID = strconv.Itoa(EncodeVirtualStreamID(provIdx, num))
+				} else {
+					vID = fmt.Sprintf("p%d_%s", provIdx, rawID)
+				}
+			}
+			if _, ok := wantIDs[vID]; !ok {
+				if _, okRaw := wantIDs[rawID]; !okRaw {
+					continue
+				}
+			}
+			if seen[vID] {
+				continue
+			}
+			seen[vID] = true
+			clone := make(map[string]interface{}, len(item))
+			for k, v := range item {
+				clone[k] = v
+			}
+			clone[idKey] = vID
+			clone["category_id"] = catID
+			result = append(result, clone)
+		}
+	}
+	return result
+}
+
 func (c *Config) xtreamPlayerAPIGET(ctx *gin.Context) {
 	c.xtreamPlayerAPI(ctx, ctx.Request.URL.Query())
 }
@@ -912,6 +982,20 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 				}
 			}
 		}
+		if action == "get_vod_categories" && c.ProxyConfig != nil && c.ProxyConfig.Filters != nil && len(c.ProxyConfig.Filters.GetWatchlist("vod")) > 0 {
+			aggregated = append([]map[string]interface{}{{
+				"category_id":   VirtualWatchlistVODCategoryID,
+				"category_name": VirtualWatchlistCategoryName,
+				"parent_id":     0,
+			}}, aggregated...)
+		}
+		if action == "get_series_categories" && c.ProxyConfig != nil && c.ProxyConfig.Filters != nil && len(c.ProxyConfig.Filters.GetWatchlist("series")) > 0 {
+			aggregated = append([]map[string]interface{}{{
+				"category_id":   VirtualWatchlistSeriesCategoryID,
+				"category_name": VirtualWatchlistCategoryName,
+				"parent_id":     0,
+			}}, aggregated...)
+		}
 		resp = aggregated
 
 	case "get_live_streams", "get_vod_streams", "get_series":
@@ -948,6 +1032,15 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 			internetList, internetTargets := c.buildInternetMusicLiveStreams()
 			c.RegisterStreamTargetsBatch(internetTargets)
 			resp = internetList
+			break
+		}
+
+		if action == "get_vod_streams" && catParam == VirtualWatchlistVODCategoryID {
+			resp = c.buildWatchlistXtreamItems(enabled, "vod", VirtualWatchlistVODCategoryID)
+			break
+		}
+		if action == "get_series" && catParam == VirtualWatchlistSeriesCategoryID {
+			resp = c.buildWatchlistXtreamItems(enabled, "series", VirtualWatchlistSeriesCategoryID)
 			break
 		}
 
@@ -1105,6 +1198,16 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 							}
 							c.MarkFullLiveCatalogLoaded()
 							resp = list
+						} else if streamType == "movie" {
+							if wlItems := c.buildWatchlistXtreamItems(enabled, "vod", VirtualWatchlistVODCategoryID); len(wlItems) > 0 {
+								list = append(wlItems, list...)
+								resp = list
+							}
+						} else if streamType == "series" {
+							if wlItems := c.buildWatchlistXtreamItems(enabled, "series", VirtualWatchlistSeriesCategoryID); len(wlItems) > 0 {
+								list = append(wlItems, list...)
+								resp = list
+							}
 						}
 					}
 				}
@@ -1210,7 +1313,21 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 					}
 					c.MarkFullLiveCatalogLoaded()
 				}
-				resp = aggregated
+				if action == "get_vod_categories" && c.ProxyConfig != nil && c.ProxyConfig.Filters != nil && len(c.ProxyConfig.Filters.GetWatchlist("vod")) > 0 {
+			aggregated = append([]map[string]interface{}{{
+				"category_id":   VirtualWatchlistVODCategoryID,
+				"category_name": VirtualWatchlistCategoryName,
+				"parent_id":     0,
+			}}, aggregated...)
+		}
+		if action == "get_series_categories" && c.ProxyConfig != nil && c.ProxyConfig.Filters != nil && len(c.ProxyConfig.Filters.GetWatchlist("series")) > 0 {
+			aggregated = append([]map[string]interface{}{{
+				"category_id":   VirtualWatchlistSeriesCategoryID,
+				"category_name": VirtualWatchlistCategoryName,
+				"parent_id":     0,
+			}}, aggregated...)
+		}
+		resp = aggregated
 			}
 		}
 
@@ -1409,29 +1526,56 @@ func (c *Config) xtreamXMLTV(ctx *gin.Context) {
 		return
 	}
 
-	enabled := c.GetEnabledProvidersOrFallback()
-	if len(enabled) == 0 {
+	var resp []byte
+	var fetchErr error
+	var fetchStatus int
+
+	c.metadataInFlight.Do("xmltv:"+cacheKey, func() {
+		if cached, ok, isExpired := c.xmltvCache.Get(cacheKey); ok && !isExpired {
+			resp = cached.payload
+			return
+		}
+		enabled := c.GetEnabledProvidersOrFallback()
+		if len(enabled) == 0 {
+			fetchStatus = http.StatusBadGateway
+			return
+		}
+		client, err := getClientForProvider(enabled[0])
+		if err != nil {
+			fetchStatus = http.StatusInternalServerError
+			fetchErr = err
+			return
+		}
+
+		upstreamResp, err := client.GetXMLTV()
+		if err != nil {
+			log.Printf("[iptv-proxy] Upstream XMLTV fetch failed (%v), building guide purely from enriched local index...", err)
+			upstreamResp = nil
+		}
+
+		c.EnsureLiveStreamMetadataLoaded()
+		if c.epgEnricher != nil {
+			upstreamResp = c.epgEnricher.EnrichXMLTV(upstreamResp, c.GetLiveStreamMetadataList())
+		}
+
+		c.xmltvCache.Set(cacheKey, upstreamResp, "application/xml")
+		resp = upstreamResp
+	})
+
+	if fetchStatus == http.StatusBadGateway {
 		ctx.AbortWithStatus(http.StatusBadGateway)
 		return
 	}
-	client, err := getClientForProvider(enabled[0])
-	if err != nil {
-		ctx.AbortWithError(http.StatusInternalServerError, err) // nolint: errcheck
+	if fetchStatus == http.StatusInternalServerError {
+		ctx.AbortWithError(http.StatusInternalServerError, fetchErr) // nolint: errcheck
 		return
 	}
-
-	resp, err := client.GetXMLTV()
-	if err != nil {
-		log.Printf("[iptv-proxy] Upstream XMLTV fetch failed (%v), building guide purely from enriched local index...", err)
-		resp = nil
+	if resp == nil {
+		if cached, ok, _ := c.xmltvCache.Get(cacheKey); ok {
+			resp = cached.payload
+		}
 	}
 
-	c.EnsureLiveStreamMetadataLoaded()
-	if c.epgEnricher != nil {
-		resp = c.epgEnricher.EnrichXMLTV(resp, c.GetLiveStreamMetadataList())
-	}
-
-	c.xmltvCache.Set(cacheKey, resp, "application/xml")
 	ctx.Header("Cache-Control", "no-store, no-cache, must-revalidate")
 	ctx.Data(http.StatusOK, "application/xml", resp)
 }

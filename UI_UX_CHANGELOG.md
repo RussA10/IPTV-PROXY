@@ -1,3 +1,42 @@
+# V2 Update - EPG Preview (2026-12-18)
+
+## Résumé des modifications
+- **En-tête & Navigation (`admin.html`, `admin.js`) :**
+  - Suppression du logo (`brand-emblem`) à côté du titre **IPTV Manager**.
+  - Suppression de l'icône cloche (`#v2BellBtn`) et de l'onglet **Statistics** dans le menu principal, remplacés par une icône engrenage (`#headerSettingsBtn`) en haut de page ouvrant directement **Settings**.
+  - Suppression du bouton **Save Filters** dupliqué dans l'en-tête (`#saveFiltersBtn`) pour **Channels**, **Films** et **Series**.
+  - Réorganisation du menu principal : `Providers · Users · Streams · VPN | EPG · Channels · Films · Series`.
+- **Page Global Settings simplifiée en une seule page (`admin.html`, `admin_v2.css`, `admin_v2.js`, `settings.go`) :**
+  - Regroupement des 3 sections (**Appearance & UI**, **EPG & Catalog**, **System Health, Backup & Logs**) sur une seule page pleine largeur sans menu latéral, avec grilles alignées en 4 colonnes sur desktop.
+  - Suppression complète des sections **Admin & Alerts** (webhooks Discord/Telegram/custom, API keys), **Proxy & Network**, **Statistics** (`StatsCollector`, `/api/v2/stats*`, Chart.js), ainsi que des options **Timezone (EPG & Logs)** et **Auto-Hide Offline Channels**.
+- **System Logs (`admin.html`, `admin_v2.js`, `admin_v2.css`, `server.go`, `stats.go`) :**
+  - Formatage condensé des lignes : `[HH:MM:SS] - YYYY/MM/DD - [source] message` (et `[WARN]` / `[ERROR]` conservés pour les alertes/erreurs).
+  - Capture des logs HTTP Gin (`200`, `404`, `5xx`, etc.) dans `SystemLogBuffer` sans codes ANSI, avec exclusion des endpoints de polling (`/admin/api/v2/system/logs`, `/admin/api/v2/system/health`).
+  - Fenêtre agrandie (`height: 680px`), boutons de filtre directs (`ALL | INFO | WARN | ERROR`) et interrupteur **Auto (5s)** pour le rafraîchissement automatique.
+- **Performance & EPG Preview (`admin.go`, `admin.js`) :**
+  - `adminGetCategories` (`/admin/api/categories`) parallélisé par fournisseur et par type (Live/VOD/Series) avec cache mémoire de 10 minutes (contourné via `?refresh=1` ou sauvegarde des fournisseurs).
+  - `playEPGGuidePreview` maintenu sur la configuration fluide (`enableStashBuffer: true`, `stashInitialSize: 512`, `liveBufferLatencyChasing: false`).
+
+## Revenir en arrière (Rollback)
+
+### Option A — Revenir à l'état GitHub d'avant "V2 Update - EPG Preview" (`108c514`)
+```powershell
+cd D:\GitHub\IPTV-PROXY
+git fetch origin
+git checkout -B main origin/backup/pre-v2-update-epg-preview
+git push origin main --force-with-lease
+go build -o iptv-proxy-v2.02.exe .
+```
+
+### Option B — Revenir au snapshot local `backup-2026-12-18-V2-Update-EPG-Preview`
+```powershell
+cd D:\GitHub\IPTV-PROXY
+git checkout -B main backup-2026-12-18-V2-Update-EPG-Preview
+go build -o iptv-proxy-v2.02.exe .
+```
+
+---
+
 # UI/UX, Performance & Responsive Updates ("CSS, Main and Core updates")
 
 ## 1. Résumé des modifications

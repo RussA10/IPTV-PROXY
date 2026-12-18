@@ -20,6 +20,7 @@ package server
 
 import (
 	"fmt"
+	"net/http"
 	"path"
 	"strings"
 
@@ -27,6 +28,9 @@ import (
 )
 
 func (c *Config) routes(r *gin.RouterGroup) {
+	r.GET("/healthz", func(ctx *gin.Context) {
+		ctx.JSON(http.StatusOK, gin.H{"status": "ok"})
+	})
 	r = r.Group(c.CustomEndpoint)
 
 	//Xtream service endopoints
@@ -50,9 +54,9 @@ func (c *Config) routes(r *gin.RouterGroup) {
 func (c *Config) xtreamRoutes(r *gin.RouterGroup) {
 	// Always use xtreamApiGet to include series and VOD
 	getphp := gin.HandlerFunc(c.xtreamApiGet)
-	r.GET("/get.php", c.authenticate, getphp)
-	r.POST("/get.php", c.authenticate, getphp)
-	r.GET("/apiget", c.authenticate, c.xtreamApiGet)
+	r.GET("/get.php", gzipMiddleware(), c.authenticate, getphp)
+	r.POST("/get.php", gzipMiddleware(), c.authenticate, getphp)
+	r.GET("/apiget", gzipMiddleware(), c.authenticate, c.xtreamApiGet)
 	r.GET("/player_api.php", gzipMiddleware(), c.authenticate, c.xtreamPlayerAPIGET)
 	r.POST("/player_api.php", gzipMiddleware(), c.appAuthenticate, c.xtreamPlayerAPIPOST)
 	r.GET("/xmltv.php", gzipMiddleware(), c.authenticate, c.xtreamXMLTV)
@@ -67,14 +71,26 @@ func (c *Config) xtreamRoutes(r *gin.RouterGroup) {
 }
 
 func (c *Config) m3uRoutes(r *gin.RouterGroup) {
-	r.GET("/"+c.M3UFileName, c.authenticate, c.getM3U)
+	r.GET("/"+c.M3UFileName, gzipMiddleware(), c.authenticate, c.getM3U)
 	// XXX Private need: for external Android app
-	r.POST("/"+c.M3UFileName, c.authenticate, c.getM3U)
+	r.POST("/"+c.M3UFileName, gzipMiddleware(), c.authenticate, c.getM3U)
 
 	for i, track := range c.playlist.Tracks {
 		trackConfig := &Config{
-			ProxyConfig: c.ProxyConfig,
-			track:       &c.playlist.Tracks[i],
+			ProxyConfig:          c.ProxyConfig,
+			track:                &c.playlist.Tracks[i],
+			proxyfiedM3UPath:     c.proxyfiedM3UPath,
+			endpointAntiColision: c.endpointAntiColision,
+			metadataCache:        c.metadataCache,
+			metadataInFlight:     c.metadataInFlight,
+			xmltvCache:           c.xmltvCache,
+			chunkCache:           c.chunkCache,
+			streamHub:            c.streamHub,
+			epgEnricher:          c.epgEnricher,
+			userManager:          c.userManager,
+			httpClient:           c.httpClient,
+			baseStreamURL:        c.baseStreamURL,
+			sysLogBuffer:         c.sysLogBuffer,
 		}
 
 		if strings.HasSuffix(track.URI, ".m3u8") {

@@ -219,13 +219,8 @@
             }
         }
         if (targetContent) targetContent.classList.add('active');
-
-        const saveFiltersBtn = document.getElementById('saveFiltersBtn');
-        if (type === 'provider' || type === 'users' || type === 'streams' || type === 'vpn' || type === 'logs' || type === 'statistics' || type === 'settings' || type === 'epg') {
-            saveFiltersBtn.style.display = 'none';
-        } else {
-            saveFiltersBtn.style.display = 'inline-flex';
-        }
+        const headerSettingsBtn = document.getElementById('headerSettingsBtn');
+        if (headerSettingsBtn) headerSettingsBtn.classList.toggle('active', type === 'settings');
 
         if (type === 'live' || type === 'vod' || type === 'series') {
             ensureCategoryTabRendered(type);
@@ -243,9 +238,6 @@
         } else if (type === 'logs') {
             fetchLogs();
             startLogsAutoRefresh();
-        } else if (type === 'statistics') {
-            stopLogsAutoRefresh();
-            if (typeof loadStatistics === 'function') loadStatistics();
         } else if (type === 'settings') {
             stopLogsAutoRefresh();
             if (typeof loadV2Settings === 'function') loadV2Settings();
@@ -1317,12 +1309,13 @@
         showToast('Category filter changes discarded', 'info');
     }
 
-    async function loadCategories() {
+    async function loadCategories(forceRefresh = false) {
         updateStatusBadge('loading', 'Loading categories...');
         setCategoryLoading(true);
 
         try {
-            const res = await fetch('/admin/api/categories');
+            const url = forceRefresh ? '/admin/api/categories?refresh=1' : '/admin/api/categories';
+            const res = await fetch(url);
             if (!res.ok) throw new Error('HTTP ' + res.status);
             const data = await res.json();
 
@@ -1476,11 +1469,20 @@
                     });
                     const title = titleOverride || gi.parsed.cleanTitle || gi.item.category_name;
 
+                    const canBrowse = (type === 'vod' || type === 'series');
+                    const cardClick = canBrowse
+                        ? `browseCategoryCatalog('${type}', '${escapeHtml(String(gi.item.category_id || ''))}', '${escapeHtml(gi.item.category_name)}', ${gi.index})`
+                        : `toggleItem('${type}', ${gi.index}, '${cleanId}')`;
+                    const isBrowsing = canBrowse && state.browsingCatalog && state.browsingCatalog[type] && state.browsingCatalog[type].categoryId === String(gi.item.category_id || '');
+
                     return `
-                        <div class="category-item ${gi.checked ? 'is-checked' : ''}" id="catItem_${type}_${gi.index}" data-name="${escapeHtml(gi.parsed.normalized.toLowerCase())}" data-group="${escapeHtml(gName.toLowerCase())}" onclick="toggleItem('${type}', ${gi.index}, '${cleanId}')">
+                        <div class="category-item ${gi.checked ? 'is-checked' : ''} ${isBrowsing ? 'is-browsing' : ''}" id="catItem_${type}_${gi.index}" data-name="${escapeHtml(gi.parsed.normalized.toLowerCase())}" data-group="${escapeHtml(gName.toLowerCase())}" onclick="${cardClick}">
                             <div class="category-item-main">
-                                <input type="checkbox" id="${type}-${gi.index}" value="${escapeHtml(gi.item.category_name)}" ${gi.checked ? 'checked' : ''} class="${type}-cb cb-group-${cleanId}" onclick="event.stopPropagation(); onCheckboxClick('${type}', ${gi.index}, '${cleanId}')">
-                                <label for="${type}-${gi.index}" title="${escapeHtml(gi.item.category_name)}">${escapeHtml(title)}</label>
+                                <label class="cat-toggle-switch" onclick="event.stopPropagation()" title="Enable / disable this category">
+                                    <input type="checkbox" id="${type}-${gi.index}" value="${escapeHtml(itemNameForAttr(gi.item.category_name))}" ${gi.checked ? 'checked' : ''} class="${type}-cb cb-group-${cleanId}" onchange="onCheckboxClick('${type}', ${gi.index}, '${cleanId}')">
+                                    <span class="cat-toggle-slider"></span>
+                                </label>
+                                <span class="cat-title-label" title="${escapeHtml(gi.item.category_name)}">${escapeHtml(title)}</span>
                             </div>
                             ${badgesHtml ? `<div class="cat-badges">${badgesHtml}</div>` : ''}
                         </div>
@@ -1595,11 +1597,20 @@
                     badgesHtml += `<span class="cat-badge ${b.class}">${b.text}</span>`;
                 });
 
+                const canBrowse = (type === 'vod' || type === 'series');
+                const cardClick = canBrowse
+                    ? `browseCategoryCatalog('${type}', '${escapeHtml(String(item.category_id || ''))}', '${escapeHtml(item.category_name)}', ${index})`
+                    : `toggleItem('${type}', ${index}, '${cleanId}')`;
+                const isBrowsing = canBrowse && state.browsingCatalog && state.browsingCatalog[type] && state.browsingCatalog[type].categoryId === String(item.category_id || '');
+
                 flatHtml += `
-                    <div class="category-item ${checked ? 'is-checked' : ''}" id="catItem_${type}_${index}" data-name="${escapeHtml(parsed.normalized.toLowerCase())}" data-group="${escapeHtml(parsed.group.toLowerCase())}" style="${isHiddenByPill ? 'display:none;' : 'display:flex;'}" onclick="toggleItem('${type}', ${index}, '${cleanId}')">
+                    <div class="category-item ${checked ? 'is-checked' : ''} ${isBrowsing ? 'is-browsing' : ''}" id="catItem_${type}_${index}" data-name="${escapeHtml(parsed.normalized.toLowerCase())}" data-group="${escapeHtml(parsed.group.toLowerCase())}" style="${isHiddenByPill ? 'display:none;' : 'display:flex;'}" onclick="${cardClick}">
                         <div class="category-item-main">
-                            <input type="checkbox" id="${type}-${index}" value="${escapeHtml(item.category_name)}" ${checked ? 'checked' : ''} class="${type}-cb cb-group-${cleanId}" onclick="event.stopPropagation(); onCheckboxClick('${type}', ${index}, '${cleanId}')">
-                            <label for="${type}-${index}" title="${escapeHtml(item.category_name)}">${escapeHtml(parsed.cleanTitle || item.category_name)}</label>
+                            <label class="cat-toggle-switch" onclick="event.stopPropagation()" title="Activer / désactiver cette catégorie">
+                                <input type="checkbox" id="${type}-${index}" value="${escapeHtml(item.category_name)}" ${checked ? 'checked' : ''} class="${type}-cb cb-group-${cleanId}" onchange="onCheckboxClick('${type}', ${index}, '${cleanId}')">
+                                <span class="cat-toggle-slider"></span>
+                            </label>
+                            <span class="cat-title-label" title="${escapeHtml(item.category_name)}">${escapeHtml(parsed.cleanTitle || item.category_name)}</span>
                         </div>
                         ${badgesHtml ? `<div class="cat-badges">${badgesHtml}</div>` : ''}
                     </div>
@@ -1650,6 +1661,434 @@
         updateCategoryCountBadge(type);
         markCategoryDirty(true);
         if (type === 'live') queueEPGProviderTVGuideRender();
+    }
+
+    function itemNameForAttr(val) {
+        return String(val == null ? '' : val);
+    }
+
+    async function browseCategoryCatalog(type, categoryId, categoryName, index) {
+        const panel = document.getElementById(`${type}CatalogPanel`);
+        if (!panel || !categoryId) return;
+
+        if (!state.browsingCatalog) state.browsingCatalog = {};
+        state.browsingCatalog[type] = { categoryId: String(categoryId), categoryName, items: [], search: '' };
+
+        const listEl = document.getElementById(`${type}List`);
+        if (listEl) listEl.classList.add('has-browsing');
+        document.querySelectorAll(`#${type}List .category-item.is-browsing`).forEach(el => el.classList.remove('is-browsing'));
+        const activeCard = document.getElementById(`catItem_${type}_${index}`);
+        if (activeCard) activeCard.classList.add('is-browsing');
+
+        panel.style.display = 'block';
+        panel.innerHTML = `
+            <div class="netflix-catalog-header">
+                <div class="netflix-catalog-title-wrap">
+                    <span class="netflix-catalog-title">${escapeHtml(categoryName)}</span>
+                </div>
+                <div class="netflix-catalog-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="closeNetflixCatalog('${type}')">Close</button>
+                </div>
+            </div>
+            <div class="loading-state" style="padding: 32px 0;"><span class="spinner"></span> Loading posters...</div>
+        `;
+        panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+        try {
+            const res = await fetch(`/admin/api/categories/items?type=${encodeURIComponent(type)}&category_id=${encodeURIComponent(categoryId)}`);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            if (!state.browsingCatalog[type] || state.browsingCatalog[type].categoryId !== String(categoryId)) return;
+            state.browsingCatalog[type].items = Array.isArray(data.items) ? data.items : [];
+            renderNetflixCatalogPanel(type);
+        } catch (err) {
+            panel.innerHTML = `
+                <div class="netflix-catalog-header">
+                    <div class="netflix-catalog-title-wrap">
+                        <span class="netflix-catalog-title">${escapeHtml(categoryName)}</span>
+                    </div>
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="closeNetflixCatalog('${type}')">Close</button>
+                </div>
+                <div class="help-text" style="padding: 18px 0;">Unable to load list: ${escapeHtml(err.message || 'error')}</div>
+            `;
+        }
+    }
+
+    function extractItemGenres(genreStr) {
+        if (!genreStr) return [];
+        return String(genreStr)
+            .split(/[,;|/]+/)
+            .map(g => g.trim())
+            .filter(Boolean);
+    }
+
+    function buildNetflixGenreSelectHtml(items, selectedGenre) {
+        const counts = new Map();
+        (items || []).forEach(it => {
+            extractItemGenres(it.genre).forEach(g => {
+                counts.set(g, (counts.get(g) || 0) + 1);
+            });
+        });
+        const sortedGenres = Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+        const total = (items || []).length;
+        let options = `<option value="ALL" ${!selectedGenre || selectedGenre === 'ALL' ? 'selected' : ''}>All Genres (${total})</option>`;
+        sortedGenres.forEach(([genre, count]) => {
+            const sel = selectedGenre === genre ? 'selected' : '';
+            options += `<option value="${escapeHtml(genre)}" ${sel}>${escapeHtml(genre)} (${count})</option>`;
+        });
+        return `<select class="netflix-catalog-select" aria-label="Filter by genre" onchange="onNetflixGenreSelect(this)">${options}</select>`;
+    }
+
+    function onNetflixGenreSelect(selectEl) {
+        if (!selectEl) return;
+        const panel = selectEl.closest('.netflix-catalog-panel');
+        if (!panel) return;
+        const type = panel.id === 'vodCatalogPanel' ? 'vod' : 'series';
+        if (!state.browsingCatalog || !state.browsingCatalog[type]) return;
+        state.browsingCatalog[type].selectedGenre = selectEl.value || 'ALL';
+        renderNetflixCatalogPanel(type);
+    }
+
+    function getNetflixGridCols() {
+        const w = window.innerWidth || 1400;
+        if (w <= 520) return 2;
+        if (w <= 800) return 3;
+        if (w <= 1200) return 4;
+        return 6;
+    }
+
+    function buildNetflixPosterCardsHtml(filtered, heroHtml, selectedId) {
+        if (!filtered.length) {
+            return `<div class="help-text" style="grid-column: 1 / -1; padding: 20px 0;">No titles found for this genre in this category.</div>`;
+        }
+        const cols = getNetflixGridCols();
+        const selIdx = (heroHtml && selectedId)
+            ? filtered.findIndex(it => String(it.id) === String(selectedId))
+            : -1;
+        const insertBeforeIdx = selIdx >= 0 ? Math.floor(selIdx / cols) * cols : -1;
+
+        return filtered.map((it, idx) => {
+            const prefixHero = (idx === insertBeforeIdx && heroHtml) ? heroHtml : '';
+            const isSelected = selectedId && String(it.id) === String(selectedId);
+            const posterUrl = it.poster ? `/admin/api/media-proxy?url=${encodeURIComponent(it.poster)}` : '';
+            const genres = extractItemGenres(it.genre);
+            const genreBadge = genres.length ? genres.slice(0, 2).join(' · ') : '';
+            const metaLine = genreBadge || it.category || '';
+            return `${prefixHero}
+                <div class="netflix-poster-card ${isSelected ? 'is-selected-poster' : ''}" onclick="selectNetflixPosterItem('${escapeHtml(it._type || '')}', '${escapeHtml(String(it.id))}')" title="${escapeHtml(it.title || '')}">
+                    <div class="netflix-poster-thumb">
+                        ${posterUrl
+                            ? `<img src="${posterUrl}" alt="${escapeHtml(it.title || '')}" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';"><div class="netflix-poster-fallback" style="display:none;">${escapeHtml(it.title || 'No image')}</div>`
+                            : `<div class="netflix-poster-fallback">${escapeHtml(it.title || 'No image')}</div>`}
+                        ${it.rating ? `<span class="netflix-poster-rating">★ ${escapeHtml(it.rating)}</span>` : ''}
+                        ${it.year ? `<span class="netflix-poster-year">${escapeHtml(it.year)}</span>` : ''}
+                    </div>
+                    <div class="netflix-poster-meta">
+                        <div class="netflix-poster-title">${escapeHtml(it.title || '')}</div>
+                        ${metaLine ? `<div class="netflix-poster-genre">${escapeHtml(metaLine)}</div>` : '<div class="netflix-poster-genre netflix-poster-genre-empty">Genre not specified</div>'}
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    function buildNetflixGroupedCatalogHtml(filtered, type, heroHtml, selectedId) {
+        if (!filtered.length) {
+            return `<div class="netflix-poster-grid"><div class="help-text" style="grid-column: 1 / -1; padding: 20px 0;">No titles found for this genre in this category.</div></div>`;
+        }
+        const groups = new Map();
+        filtered.forEach(it => {
+            const parsed = extractCategoryGroup(it.category || '');
+            let groupName = parsed.group || 'Other';
+            if (type === 'vod') groupName = normalizeMovieLanguageGroup(groupName, parsed.cleanTitle);
+            if (type === 'series') groupName = normalizeSeriesLanguageGroup(groupName, parsed.cleanTitle);
+            if (!groups.has(groupName)) groups.set(groupName, []);
+            groups.get(groupName).push(it);
+        });
+        let html = '';
+        groups.forEach((catItems, groupName) => {
+            catItems.sort((a, b) => (a.title || '').localeCompare(b.title || ''));
+            const hasSelected = Boolean(selectedId && catItems.some(it => String(it.id) === String(selectedId)));
+            html += `
+                <div class="netflix-category-section">
+                    <div class="netflix-category-section-header">
+                        <span class="netflix-category-section-name">${escapeHtml(groupName)}</span>
+                        <span class="netflix-category-section-count">${catItems.length}</span>
+                    </div>
+                    <div class="netflix-poster-grid">
+                        ${buildNetflixPosterCardsHtml(catItems, hasSelected ? heroHtml : '', selectedId)}
+                    </div>
+                </div>
+            `;
+        });
+        return html;
+    }
+
+    function renderNetflixCatalogPanel(type) {
+        const panel = document.getElementById(`${type}CatalogPanel`);
+        const info = state.browsingCatalog && state.browsingCatalog[type];
+        if (!panel || !info) return;
+
+        const items = (info.items || []).map(it => Object.assign({}, it, { _type: type }));
+        const selectedGenre = info.selectedGenre || 'ALL';
+        const searchEl = document.getElementById(`${type}SearchInput`);
+        const searchQuery = searchEl ? searchEl.value.trim().toLowerCase() : '';
+        const filtered = items.filter(it => {
+            if (selectedGenre !== 'ALL' && !extractItemGenres(it.genre).includes(selectedGenre)) {
+                return false;
+            }
+            if (!info.isGlobalSearch && searchQuery && !(it.title || '').toLowerCase().includes(searchQuery)) {
+                return false;
+            }
+            return true;
+        });
+
+        const selectedId = info.selectedDetail ? info.selectedDetail.id : '';
+        const heroHtml = buildNetflixHeroHtml(type, info.selectedDetail);
+        const bodyHtml = info.isGlobalSearch
+            ? buildNetflixGroupedCatalogHtml(filtered, type, heroHtml, selectedId)
+            : `<div class="netflix-poster-grid">${buildNetflixPosterCardsHtml(filtered, heroHtml, selectedId)}</div>`;
+
+        panel.innerHTML = `
+            <div class="netflix-catalog-header">
+                <div class="netflix-catalog-title-wrap">
+                    <span class="netflix-catalog-title">${escapeHtml(info.categoryName)}</span>
+                    <span class="netflix-catalog-count">${filtered.length} ${type === 'vod' ? 'movies' : 'series'}</span>
+                </div>
+                <div class="netflix-catalog-actions">
+                    ${buildNetflixGenreSelectHtml(items, selectedGenre)}
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="closeNetflixCatalog('${type}')">Close</button>
+                </div>
+            </div>
+            ${bodyHtml}
+        `;
+    }
+
+    function buildNetflixHeroHtml(type, detail) {
+        if (!detail) return '';
+        const bgUrl = detail.backdrop || detail.poster
+            ? `/admin/api/media-proxy?url=${encodeURIComponent(detail.backdrop || detail.poster)}`
+            : '';
+        const bgStyle = bgUrl ? `background-image: url('${bgUrl}');` : '';
+
+        if (detail.playerMode === 'preview' && detail.playUrl) {
+            return `
+                <div class="netflix-hero-banner">
+                    <div class="netflix-hero-player-wrap">
+                        <div class="netflix-hero-player-bar">
+                            <span style="font-weight:700; color:#fff;">▶ Preview : ${escapeHtml(detail.title || '')}</span>
+                            <div style="display:flex; gap:8px;">
+                                <button type="button" class="btn btn-secondary btn-sm" onclick="setNetflixHeroMode('${type}', 'info')">← Back to banner</button>
+                                <button type="button" class="btn btn-secondary btn-sm" onclick="closeNetflixHero('${type}')">✕</button>
+                            </div>
+                        </div>
+                        <video src="${escapeHtml(detail.playUrl)}" controls autoplay playsinline></video>
+                    </div>
+                </div>
+            `;
+        }
+
+        if (detail.playerMode === 'trailer' && detail.youtube_trailer) {
+            const ytId = extractYouTubeID(detail.youtube_trailer);
+            if (ytId) {
+                return `
+                    <div class="netflix-hero-banner">
+                        <div class="netflix-hero-player-wrap">
+                            <div class="netflix-hero-player-bar">
+                                <span style="font-weight:700; color:#fff;">🎬 Trailer : ${escapeHtml(detail.title || '')}</span>
+                                <div style="display:flex; gap:8px;">
+                                    <button type="button" class="btn btn-secondary btn-sm" onclick="setNetflixHeroMode('${type}', 'info')">← Back to banner</button>
+                                    <button type="button" class="btn btn-secondary btn-sm" onclick="closeNetflixHero('${type}')">✕</button>
+                                </div>
+                            </div>
+                            <iframe src="https://www.youtube.com/embed/${encodeURIComponent(ytId)}?autoplay=1&rel=0" allow="autoplay; encrypted-media; fullscreen" allowfullscreen></iframe>
+                        </div>
+                    </div>
+                `;
+            }
+        }
+
+        const episodes = Array.isArray(detail.episodes) ? detail.episodes : [];
+        const seasonCounts = new Map();
+        episodes.forEach(ep => {
+            const s = String(ep.season || '1');
+            seasonCounts.set(s, (seasonCounts.get(s) || 0) + 1);
+        });
+        const seasonCount = seasonCounts.size;
+
+        const metaParts = [type === 'vod' ? 'Movie' : 'Series'];
+        if (detail.genre) metaParts.push(detail.genre);
+        if (detail.year) metaParts.push(detail.year);
+        if (type === 'vod' && detail.duration) metaParts.push(detail.duration);
+
+        let seasonsLineHtml = '';
+        if (type === 'series' && seasonCount > 0) {
+            seasonsLineHtml = `<div class="netflix-hero-seasons">${seasonCount} ${seasonCount > 1 ? 'seasons' : 'season'} · ${episodes.length} ${episodes.length > 1 ? 'episodes' : 'episode'}</div>`;
+        }
+
+        const hasTrailer = Boolean(extractYouTubeID(detail.youtube_trailer));
+        const netflixSearchUrl = `https://www.netflix.com/search?q=${encodeURIComponent(detail.title || '')}`;
+
+        return `
+            <div class="netflix-hero-banner" style="${bgStyle}">
+                <div class="netflix-hero-overlay"></div>
+                <button type="button" class="netflix-hero-close" onclick="closeNetflixHero('${type}')" title="Close">✕</button>
+                <div class="netflix-hero-content">
+                    <div class="netflix-hero-kicker">${type === 'vod' ? 'MOVIE' : 'SERIES'} ${detail.loading ? '· Loading details...' : ''}</div>
+                    <div class="netflix-hero-title">${escapeHtml(detail.title || '')}</div>
+                    <div class="netflix-hero-meta">
+                        <span>${escapeHtml(metaParts.join(' · '))}</span>
+                        ${detail.rating ? `<span class="netflix-hero-rating">★ ${escapeHtml(detail.rating)}</span>` : ''}
+                    </div>
+                    ${seasonsLineHtml}
+                    ${detail.plot ? `<div class="netflix-hero-plot">${escapeHtml(detail.plot)}</div>` : ''}
+                    ${(detail.cast || detail.director) ? `<div class="netflix-hero-credits">${detail.director ? `Director: ${escapeHtml(detail.director)} ` : ''}${detail.cast ? `· Cast: ${escapeHtml(detail.cast)}` : ''}</div>` : ''}
+                    <div class="netflix-hero-actions">
+                        <button type="button" class="netflix-btn-play" onclick="playNetflixHeroPreview('${type}')">▶ Preview</button>
+                        ${hasTrailer
+                            ? `<button type="button" class="netflix-btn-trailer" onclick="setNetflixHeroMode('${type}', 'trailer')">🎬 Trailer</button>`
+                            : `<a class="netflix-btn-trailer" href="${netflixSearchUrl}" target="_blank" rel="noopener noreferrer">🎬 Trailer Netflix</a>`}
+                        <button type="button" class="netflix-btn-watchlist ${detail.in_watchlist ? 'is-added' : ''}" onclick="toggleNetflixWatchlist('${type}')">
+                            ${detail.in_watchlist ? '✓ In Watchlist (TiviMate)' : '＋ Watchlist (TiviMate)'}
+                        </button>
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
+    function extractYouTubeID(val) {
+        if (!val) return '';
+        const s = String(val).trim();
+        if (/^[a-zA-Z0-9_-]{11}$/.test(s)) return s;
+        const m = s.match(/(?:v=|\/embed\/|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
+        return m ? m[1] : '';
+    }
+
+    async function selectNetflixPosterItem(type, id) {
+        const info = state.browsingCatalog && state.browsingCatalog[type];
+        if (!info || !id) return;
+        const base = (info.items || []).find(it => String(it.id) === String(id)) || { id, title: '' };
+        info.selectedDetail = {
+            id: String(id),
+            type,
+            title: base.title || '',
+            poster: base.poster || '',
+            backdrop: base.poster || '',
+            plot: base.plot || '',
+            genre: base.genre || '',
+            year: base.year || '',
+            rating: base.rating || '',
+            loading: true,
+            playerMode: 'info',
+            selectedEpIdx: 0,
+        };
+        renderNetflixCatalogPanel(type);
+        const heroEl = document.querySelector(`#${type}CatalogPanel .netflix-hero-banner`);
+        if (heroEl) heroEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+        try {
+            const res = await fetch(`/admin/api/categories/item-detail?type=${encodeURIComponent(type)}&id=${encodeURIComponent(id)}`);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            if (!info.selectedDetail || info.selectedDetail.id !== String(id)) return;
+            info.selectedDetail = Object.assign({}, info.selectedDetail, data, {
+                title: data.title || info.selectedDetail.title,
+                poster: data.poster || info.selectedDetail.poster,
+                backdrop: data.backdrop || data.poster || info.selectedDetail.poster,
+                loading: false,
+            });
+            renderNetflixCatalogPanel(type);
+        } catch (err) {
+            if (info.selectedDetail && info.selectedDetail.id === String(id)) {
+                info.selectedDetail.loading = false;
+                renderNetflixCatalogPanel(type);
+            }
+        }
+    }
+
+    function onNetflixEpisodeChange(type, idxStr) {
+        const info = state.browsingCatalog && state.browsingCatalog[type];
+        if (!info || !info.selectedDetail) return;
+        info.selectedDetail.selectedEpIdx = Number(idxStr) || 0;
+    }
+
+    function playNetflixHeroPreview(type) {
+        const info = state.browsingCatalog && state.browsingCatalog[type];
+        if (!info || !info.selectedDetail) return;
+        const d = info.selectedDetail;
+        if (type === 'vod') {
+            const ext = d.container_extension || 'mp4';
+            d.playUrl = `/admin/api/inspect/movie/${encodeURIComponent(d.id)}.${encodeURIComponent(ext)}`;
+        } else {
+            const eps = Array.isArray(d.episodes) ? d.episodes : [];
+            const ep = eps[d.selectedEpIdx || 0];
+            if (!ep || !ep.id) {
+                if (typeof showToast === 'function') showToast('No episodes available for this series.', 'error');
+                return;
+            }
+            const ext = ep.ext || 'mp4';
+            d.playUrl = `/admin/api/inspect/series/${encodeURIComponent(ep.id)}.${encodeURIComponent(ext)}`;
+        }
+        d.playerMode = 'preview';
+        renderNetflixCatalogPanel(type);
+    }
+
+    function setNetflixHeroMode(type, mode) {
+        const info = state.browsingCatalog && state.browsingCatalog[type];
+        if (!info || !info.selectedDetail) return;
+        info.selectedDetail.playerMode = mode;
+        renderNetflixCatalogPanel(type);
+    }
+
+    function closeNetflixHero(type) {
+        const info = state.browsingCatalog && state.browsingCatalog[type];
+        if (!info) return;
+        info.selectedDetail = null;
+        renderNetflixCatalogPanel(type);
+    }
+
+    async function toggleNetflixWatchlist(type) {
+        const info = state.browsingCatalog && state.browsingCatalog[type];
+        if (!info || !info.selectedDetail) return;
+        const d = info.selectedDetail;
+        try {
+            const res = await fetch('/admin/api/watchlist/toggle', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    id: String(d.id),
+                    type,
+                    title: d.title || '',
+                    poster: d.poster || '',
+                    year: d.year || '',
+                    genre: d.genre || '',
+                    rating: d.rating || '',
+                    plot: d.plot || '',
+                }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+            d.in_watchlist = Boolean(data.added);
+            renderNetflixCatalogPanel(type);
+            if (typeof showToast === 'function') {
+                showToast(data.message || (data.added ? 'Added to "★ WATCHLIST"' : 'Removed from "★ WATCHLIST"'), 'success');
+            }
+        } catch (err) {
+            if (typeof showToast === 'function') showToast(err.message || 'Watchlist error', 'error');
+        }
+    }
+
+    function closeNetflixCatalog(type) {
+        const panel = document.getElementById(`${type}CatalogPanel`);
+        if (panel) {
+            panel.style.display = 'none';
+            panel.innerHTML = '';
+        }
+        if (state.browsingCatalog) delete state.browsingCatalog[type];
+        const listEl = document.getElementById(`${type}List`);
+        if (listEl) listEl.classList.remove('has-browsing');
+        document.querySelectorAll(`#${type}List .category-item.is-browsing`).forEach(el => el.classList.remove('is-browsing'));
     }
 
     function filterByGroup(type, groupName) {
@@ -1808,8 +2247,69 @@
         _filterTimers[type] = setTimeout(() => _applyFilterList(type, query), 150);
     }
 
+    async function searchAllCatalogItems(type, rawQuery) {
+        const panel = document.getElementById(`${type}CatalogPanel`);
+        if (!panel) return;
+        const q = (rawQuery || '').trim();
+        if (!q) return;
+
+        if (!state.browsingCatalog) state.browsingCatalog = {};
+        state.browsingCatalog[type] = {
+            categoryId: '',
+            categoryName: `Results for "${q}"`,
+            items: [],
+            isGlobalSearch: true,
+            query: q,
+        };
+
+        panel.style.display = 'block';
+        panel.innerHTML = `
+            <div class="netflix-catalog-header">
+                <div class="netflix-catalog-title-wrap">
+                    <span class="netflix-catalog-title">Results for "${escapeHtml(q)}"</span>
+                </div>
+                <div class="netflix-catalog-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="closeNetflixCatalog('${type}')">Close</button>
+                </div>
+            </div>
+            <div class="loading-state" style="padding: 32px 0;"><span class="spinner"></span> Searching across all categories...</div>
+        `;
+
+        try {
+            const res = await fetch(`/admin/api/categories/items?type=${encodeURIComponent(type)}&q=${encodeURIComponent(q)}`);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            if (!state.browsingCatalog[type] || !state.browsingCatalog[type].isGlobalSearch || state.browsingCatalog[type].query !== q) {
+                return;
+            }
+            state.browsingCatalog[type].items = Array.isArray(data.items) ? data.items : [];
+            renderNetflixCatalogPanel(type);
+        } catch (err) {
+            panel.innerHTML = `
+                <div class="netflix-catalog-header">
+                    <div class="netflix-catalog-title-wrap">
+                        <span class="netflix-catalog-title">Results for "${escapeHtml(q)}"</span>
+                    </div>
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="closeNetflixCatalog('${type}')">Close</button>
+                </div>
+                <div class="help-text" style="padding: 18px 0;">Search error: ${escapeHtml(err.message || 'error')}</div>
+            `;
+        }
+    }
+
     function _applyFilterList(type, query) {
-        query = (query || '').toLowerCase().trim();
+        const rawQuery = (query || '').trim();
+        query = rawQuery.toLowerCase();
+        if (type === 'vod' || type === 'series') {
+            const current = state.browsingCatalog && state.browsingCatalog[type];
+            if (current && !current.isGlobalSearch) {
+                renderNetflixCatalogPanel(type);
+            } else if (query.length >= 2) {
+                searchAllCatalogItems(type, rawQuery);
+            } else if (current && current.isGlobalSearch && query.length === 0) {
+                closeNetflixCatalog(type);
+            }
+        }
         const isGrouped = state.viewMode[type] !== 'flat';
 
         if (isGrouped) {
@@ -1883,8 +2383,436 @@
         if (type === 'live') queueEPGProviderTVGuideRender();
     }
 
+    function itemNameForAttr(val) {
+        return String(val == null ? '' : val);
+    }
+
+    async function browseCategoryCatalog(type, categoryId, categoryName, index) {
+        const panel = document.getElementById(`${type}CatalogPanel`);
+        if (!panel || !categoryId) return;
+
+        if (!state.browsingCatalog) state.browsingCatalog = {};
+        state.browsingCatalog[type] = { categoryId: String(categoryId), categoryName, items: [], search: '' };
+
+        const listEl = document.getElementById(`${type}List`);
+        if (listEl) listEl.classList.add('has-browsing');
+        document.querySelectorAll(`#${type}List .category-item.is-browsing`).forEach(el => el.classList.remove('is-browsing'));
+        const activeCard = document.getElementById(`catItem_${type}_${index}`);
+        if (activeCard) activeCard.classList.add('is-browsing');
+
+        panel.style.display = 'block';
+        panel.innerHTML = `
+            <div class="netflix-catalog-header">
+                <div class="netflix-catalog-title-wrap">
+                    <span class="netflix-catalog-title">${escapeHtml(categoryName)}</span>
+                </div>
+                <div class="netflix-catalog-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="closeNetflixCatalog('${type}')">Close</button>
+                </div>
+            </div>
+            <div class="loading-state" style="padding: 32px 0;"><span class="spinner"></span> Loading posters...</div>
+        `;
+        panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+        try {
+            const res = await fetch(`/admin/api/categories/items?type=${encodeURIComponent(type)}&category_id=${encodeURIComponent(categoryId)}`);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            if (!state.browsingCatalog[type] || state.browsingCatalog[type].categoryId !== String(categoryId)) return;
+            state.browsingCatalog[type].items = Array.isArray(data.items) ? data.items : [];
+            renderNetflixCatalogPanel(type);
+        } catch (err) {
+            panel.innerHTML = `
+                <div class="netflix-catalog-header">
+                    <div class="netflix-catalog-title-wrap">
+                        <span class="netflix-catalog-title">${escapeHtml(categoryName)}</span>
+                    </div>
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="closeNetflixCatalog('${type}')">Close</button>
+                </div>
+                <div class="help-text" style="padding: 18px 0;">Unable to load list: ${escapeHtml(err.message || 'error')}</div>
+            `;
+        }
+    }
+
+    function extractItemGenres(genreStr) {
+        if (!genreStr) return [];
+        return String(genreStr)
+            .split(/[,;|/]+/)
+            .map(g => g.trim())
+            .filter(Boolean);
+    }
+
+    function buildNetflixGenreSelectHtml(items, selectedGenre) {
+        const counts = new Map();
+        (items || []).forEach(it => {
+            extractItemGenres(it.genre).forEach(g => {
+                counts.set(g, (counts.get(g) || 0) + 1);
+            });
+        });
+        const sortedGenres = Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+        const total = (items || []).length;
+        let options = `<option value="ALL" ${!selectedGenre || selectedGenre === 'ALL' ? 'selected' : ''}>All Genres (${total})</option>`;
+        sortedGenres.forEach(([genre, count]) => {
+            const sel = selectedGenre === genre ? 'selected' : '';
+            options += `<option value="${escapeHtml(genre)}" ${sel}>${escapeHtml(genre)} (${count})</option>`;
+        });
+        return `<select class="netflix-catalog-select" aria-label="Filter by genre" onchange="onNetflixGenreSelect(this)">${options}</select>`;
+    }
+
+    function onNetflixGenreSelect(selectEl) {
+        if (!selectEl) return;
+        const panel = selectEl.closest('.netflix-catalog-panel');
+        if (!panel) return;
+        const type = panel.id === 'vodCatalogPanel' ? 'vod' : 'series';
+        if (!state.browsingCatalog || !state.browsingCatalog[type]) return;
+        state.browsingCatalog[type].selectedGenre = selectEl.value || 'ALL';
+        renderNetflixCatalogPanel(type);
+    }
+
+    function getNetflixGridCols() {
+        const w = window.innerWidth || 1400;
+        if (w <= 520) return 2;
+        if (w <= 800) return 3;
+        if (w <= 1200) return 4;
+        return 6;
+    }
+
+    function buildNetflixPosterCardsHtml(filtered, heroHtml, selectedId) {
+        if (!filtered.length) {
+            return `<div class="help-text" style="grid-column: 1 / -1; padding: 20px 0;">No titles found for this genre in this category.</div>`;
+        }
+        const cols = getNetflixGridCols();
+        const selIdx = (heroHtml && selectedId)
+            ? filtered.findIndex(it => String(it.id) === String(selectedId))
+            : -1;
+        const insertBeforeIdx = selIdx >= 0 ? Math.floor(selIdx / cols) * cols : -1;
+
+        return filtered.map((it, idx) => {
+            const prefixHero = (idx === insertBeforeIdx && heroHtml) ? heroHtml : '';
+            const isSelected = selectedId && String(it.id) === String(selectedId);
+            const posterUrl = it.poster ? `/admin/api/media-proxy?url=${encodeURIComponent(it.poster)}` : '';
+            const genres = extractItemGenres(it.genre);
+            const genreBadge = genres.length ? genres.slice(0, 2).join(' · ') : '';
+            const metaLine = genreBadge || it.category || '';
+            return `${prefixHero}
+                <div class="netflix-poster-card ${isSelected ? 'is-selected-poster' : ''}" onclick="selectNetflixPosterItem('${escapeHtml(it._type || '')}', '${escapeHtml(String(it.id))}')" title="${escapeHtml(it.title || '')}">
+                    <div class="netflix-poster-thumb">
+                        ${posterUrl
+                            ? `<img src="${posterUrl}" alt="${escapeHtml(it.title || '')}" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';"><div class="netflix-poster-fallback" style="display:none;">${escapeHtml(it.title || 'No image')}</div>`
+                            : `<div class="netflix-poster-fallback">${escapeHtml(it.title || 'No image')}</div>`}
+                        ${it.rating ? `<span class="netflix-poster-rating">★ ${escapeHtml(it.rating)}</span>` : ''}
+                        ${it.year ? `<span class="netflix-poster-year">${escapeHtml(it.year)}</span>` : ''}
+                    </div>
+                    <div class="netflix-poster-meta">
+                        <div class="netflix-poster-title">${escapeHtml(it.title || '')}</div>
+                        ${metaLine ? `<div class="netflix-poster-genre">${escapeHtml(metaLine)}</div>` : '<div class="netflix-poster-genre netflix-poster-genre-empty">Genre not specified</div>'}
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    function buildNetflixGroupedCatalogHtml(filtered, type, heroHtml, selectedId) {
+        if (!filtered.length) {
+            return `<div class="netflix-poster-grid"><div class="help-text" style="grid-column: 1 / -1; padding: 20px 0;">No titles found for this genre in this category.</div></div>`;
+        }
+        const groups = new Map();
+        filtered.forEach(it => {
+            const parsed = extractCategoryGroup(it.category || '');
+            let groupName = parsed.group || 'Other';
+            if (type === 'vod') groupName = normalizeMovieLanguageGroup(groupName, parsed.cleanTitle);
+            if (type === 'series') groupName = normalizeSeriesLanguageGroup(groupName, parsed.cleanTitle);
+            if (!groups.has(groupName)) groups.set(groupName, []);
+            groups.get(groupName).push(it);
+        });
+        let html = '';
+        groups.forEach((catItems, groupName) => {
+            catItems.sort((a, b) => (a.title || '').localeCompare(b.title || ''));
+            const hasSelected = Boolean(selectedId && catItems.some(it => String(it.id) === String(selectedId)));
+            html += `
+                <div class="netflix-category-section">
+                    <div class="netflix-category-section-header">
+                        <span class="netflix-category-section-name">${escapeHtml(groupName)}</span>
+                        <span class="netflix-category-section-count">${catItems.length}</span>
+                    </div>
+                    <div class="netflix-poster-grid">
+                        ${buildNetflixPosterCardsHtml(catItems, hasSelected ? heroHtml : '', selectedId)}
+                    </div>
+                </div>
+            `;
+        });
+        return html;
+    }
+
+    function renderNetflixCatalogPanel(type) {
+        const panel = document.getElementById(`${type}CatalogPanel`);
+        const info = state.browsingCatalog && state.browsingCatalog[type];
+        if (!panel || !info) return;
+
+        const items = (info.items || []).map(it => Object.assign({}, it, { _type: type }));
+        const selectedGenre = info.selectedGenre || 'ALL';
+        const searchEl = document.getElementById(`${type}SearchInput`);
+        const searchQuery = searchEl ? searchEl.value.trim().toLowerCase() : '';
+        const filtered = items.filter(it => {
+            if (selectedGenre !== 'ALL' && !extractItemGenres(it.genre).includes(selectedGenre)) {
+                return false;
+            }
+            if (!info.isGlobalSearch && searchQuery && !(it.title || '').toLowerCase().includes(searchQuery)) {
+                return false;
+            }
+            return true;
+        });
+
+        const selectedId = info.selectedDetail ? info.selectedDetail.id : '';
+        const heroHtml = buildNetflixHeroHtml(type, info.selectedDetail);
+        const bodyHtml = info.isGlobalSearch
+            ? buildNetflixGroupedCatalogHtml(filtered, type, heroHtml, selectedId)
+            : `<div class="netflix-poster-grid">${buildNetflixPosterCardsHtml(filtered, heroHtml, selectedId)}</div>`;
+
+        panel.innerHTML = `
+            <div class="netflix-catalog-header">
+                <div class="netflix-catalog-title-wrap">
+                    <span class="netflix-catalog-title">${escapeHtml(info.categoryName)}</span>
+                    <span class="netflix-catalog-count">${filtered.length} ${type === 'vod' ? 'movies' : 'series'}</span>
+                </div>
+                <div class="netflix-catalog-actions">
+                    ${buildNetflixGenreSelectHtml(items, selectedGenre)}
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="closeNetflixCatalog('${type}')">Close</button>
+                </div>
+            </div>
+            ${bodyHtml}
+        `;
+    }
+
+    function buildNetflixHeroHtml(type, detail) {
+        if (!detail) return '';
+        const bgUrl = detail.backdrop || detail.poster
+            ? `/admin/api/media-proxy?url=${encodeURIComponent(detail.backdrop || detail.poster)}`
+            : '';
+        const bgStyle = bgUrl ? `background-image: url('${bgUrl}');` : '';
+
+        if (detail.playerMode === 'preview' && detail.playUrl) {
+            return `
+                <div class="netflix-hero-banner">
+                    <div class="netflix-hero-player-wrap">
+                        <div class="netflix-hero-player-bar">
+                            <span style="font-weight:700; color:#fff;">▶ Preview : ${escapeHtml(detail.title || '')}</span>
+                            <div style="display:flex; gap:8px;">
+                                <button type="button" class="btn btn-secondary btn-sm" onclick="setNetflixHeroMode('${type}', 'info')">← Back to banner</button>
+                                <button type="button" class="btn btn-secondary btn-sm" onclick="closeNetflixHero('${type}')">✕</button>
+                            </div>
+                        </div>
+                        <video src="${escapeHtml(detail.playUrl)}" controls autoplay playsinline></video>
+                    </div>
+                </div>
+            `;
+        }
+
+        if (detail.playerMode === 'trailer' && detail.youtube_trailer) {
+            const ytId = extractYouTubeID(detail.youtube_trailer);
+            if (ytId) {
+                return `
+                    <div class="netflix-hero-banner">
+                        <div class="netflix-hero-player-wrap">
+                            <div class="netflix-hero-player-bar">
+                                <span style="font-weight:700; color:#fff;">🎬 Trailer : ${escapeHtml(detail.title || '')}</span>
+                                <div style="display:flex; gap:8px;">
+                                    <button type="button" class="btn btn-secondary btn-sm" onclick="setNetflixHeroMode('${type}', 'info')">← Back to banner</button>
+                                    <button type="button" class="btn btn-secondary btn-sm" onclick="closeNetflixHero('${type}')">✕</button>
+                                </div>
+                            </div>
+                            <iframe src="https://www.youtube.com/embed/${encodeURIComponent(ytId)}?autoplay=1&rel=0" allow="autoplay; encrypted-media; fullscreen" allowfullscreen></iframe>
+                        </div>
+                    </div>
+                `;
+            }
+        }
+
+        const episodes = Array.isArray(detail.episodes) ? detail.episodes : [];
+        const seasonCounts = new Map();
+        episodes.forEach(ep => {
+            const s = String(ep.season || '1');
+            seasonCounts.set(s, (seasonCounts.get(s) || 0) + 1);
+        });
+        const seasonCount = seasonCounts.size;
+
+        const metaParts = [type === 'vod' ? 'Movie' : 'Series'];
+        if (detail.genre) metaParts.push(detail.genre);
+        if (detail.year) metaParts.push(detail.year);
+        if (type === 'vod' && detail.duration) metaParts.push(detail.duration);
+
+        let seasonsLineHtml = '';
+        if (type === 'series' && seasonCount > 0) {
+            seasonsLineHtml = `<div class="netflix-hero-seasons">${seasonCount} ${seasonCount > 1 ? 'seasons' : 'season'} · ${episodes.length} ${episodes.length > 1 ? 'episodes' : 'episode'}</div>`;
+        }
+
+        const hasTrailer = Boolean(extractYouTubeID(detail.youtube_trailer));
+        const netflixSearchUrl = `https://www.netflix.com/search?q=${encodeURIComponent(detail.title || '')}`;
+
+        return `
+            <div class="netflix-hero-banner" style="${bgStyle}">
+                <div class="netflix-hero-overlay"></div>
+                <button type="button" class="netflix-hero-close" onclick="closeNetflixHero('${type}')" title="Close">✕</button>
+                <div class="netflix-hero-content">
+                    <div class="netflix-hero-kicker">${type === 'vod' ? 'MOVIE' : 'SERIES'} ${detail.loading ? '· Loading details...' : ''}</div>
+                    <div class="netflix-hero-title">${escapeHtml(detail.title || '')}</div>
+                    <div class="netflix-hero-meta">
+                        <span>${escapeHtml(metaParts.join(' · '))}</span>
+                        ${detail.rating ? `<span class="netflix-hero-rating">★ ${escapeHtml(detail.rating)}</span>` : ''}
+                    </div>
+                    ${seasonsLineHtml}
+                    ${detail.plot ? `<div class="netflix-hero-plot">${escapeHtml(detail.plot)}</div>` : ''}
+                    ${(detail.cast || detail.director) ? `<div class="netflix-hero-credits">${detail.director ? `Director: ${escapeHtml(detail.director)} ` : ''}${detail.cast ? `· Cast: ${escapeHtml(detail.cast)}` : ''}</div>` : ''}
+                    <div class="netflix-hero-actions">
+                        <button type="button" class="netflix-btn-play" onclick="playNetflixHeroPreview('${type}')">▶ Preview</button>
+                        ${hasTrailer
+                            ? `<button type="button" class="netflix-btn-trailer" onclick="setNetflixHeroMode('${type}', 'trailer')">🎬 Trailer</button>`
+                            : `<a class="netflix-btn-trailer" href="${netflixSearchUrl}" target="_blank" rel="noopener noreferrer">🎬 Trailer Netflix</a>`}
+                        <button type="button" class="netflix-btn-watchlist ${detail.in_watchlist ? 'is-added' : ''}" onclick="toggleNetflixWatchlist('${type}')">
+                            ${detail.in_watchlist ? '✓ In Watchlist (TiviMate)' : '＋ Watchlist (TiviMate)'}
+                        </button>
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
+    function extractYouTubeID(val) {
+        if (!val) return '';
+        const s = String(val).trim();
+        if (/^[a-zA-Z0-9_-]{11}$/.test(s)) return s;
+        const m = s.match(/(?:v=|\/embed\/|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
+        return m ? m[1] : '';
+    }
+
+    async function selectNetflixPosterItem(type, id) {
+        const info = state.browsingCatalog && state.browsingCatalog[type];
+        if (!info || !id) return;
+        const base = (info.items || []).find(it => String(it.id) === String(id)) || { id, title: '' };
+        info.selectedDetail = {
+            id: String(id),
+            type,
+            title: base.title || '',
+            poster: base.poster || '',
+            backdrop: base.poster || '',
+            plot: base.plot || '',
+            genre: base.genre || '',
+            year: base.year || '',
+            rating: base.rating || '',
+            loading: true,
+            playerMode: 'info',
+            selectedEpIdx: 0,
+        };
+        renderNetflixCatalogPanel(type);
+        const heroEl = document.querySelector(`#${type}CatalogPanel .netflix-hero-banner`);
+        if (heroEl) heroEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+        try {
+            const res = await fetch(`/admin/api/categories/item-detail?type=${encodeURIComponent(type)}&id=${encodeURIComponent(id)}`);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            if (!info.selectedDetail || info.selectedDetail.id !== String(id)) return;
+            info.selectedDetail = Object.assign({}, info.selectedDetail, data, {
+                title: data.title || info.selectedDetail.title,
+                poster: data.poster || info.selectedDetail.poster,
+                backdrop: data.backdrop || data.poster || info.selectedDetail.poster,
+                loading: false,
+            });
+            renderNetflixCatalogPanel(type);
+        } catch (err) {
+            if (info.selectedDetail && info.selectedDetail.id === String(id)) {
+                info.selectedDetail.loading = false;
+                renderNetflixCatalogPanel(type);
+            }
+        }
+    }
+
+    function onNetflixEpisodeChange(type, idxStr) {
+        const info = state.browsingCatalog && state.browsingCatalog[type];
+        if (!info || !info.selectedDetail) return;
+        info.selectedDetail.selectedEpIdx = Number(idxStr) || 0;
+    }
+
+    function playNetflixHeroPreview(type) {
+        const info = state.browsingCatalog && state.browsingCatalog[type];
+        if (!info || !info.selectedDetail) return;
+        const d = info.selectedDetail;
+        if (type === 'vod') {
+            const ext = d.container_extension || 'mp4';
+            d.playUrl = `/admin/api/inspect/movie/${encodeURIComponent(d.id)}.${encodeURIComponent(ext)}`;
+        } else {
+            const eps = Array.isArray(d.episodes) ? d.episodes : [];
+            const ep = eps[d.selectedEpIdx || 0];
+            if (!ep || !ep.id) {
+                if (typeof showToast === 'function') showToast('No episodes available for this series.', 'error');
+                return;
+            }
+            const ext = ep.ext || 'mp4';
+            d.playUrl = `/admin/api/inspect/series/${encodeURIComponent(ep.id)}.${encodeURIComponent(ext)}`;
+        }
+        d.playerMode = 'preview';
+        renderNetflixCatalogPanel(type);
+    }
+
+    function setNetflixHeroMode(type, mode) {
+        const info = state.browsingCatalog && state.browsingCatalog[type];
+        if (!info || !info.selectedDetail) return;
+        info.selectedDetail.playerMode = mode;
+        renderNetflixCatalogPanel(type);
+    }
+
+    function closeNetflixHero(type) {
+        const info = state.browsingCatalog && state.browsingCatalog[type];
+        if (!info) return;
+        info.selectedDetail = null;
+        renderNetflixCatalogPanel(type);
+    }
+
+    async function toggleNetflixWatchlist(type) {
+        const info = state.browsingCatalog && state.browsingCatalog[type];
+        if (!info || !info.selectedDetail) return;
+        const d = info.selectedDetail;
+        try {
+            const res = await fetch('/admin/api/watchlist/toggle', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    id: String(d.id),
+                    type,
+                    title: d.title || '',
+                    poster: d.poster || '',
+                    year: d.year || '',
+                    genre: d.genre || '',
+                    rating: d.rating || '',
+                    plot: d.plot || '',
+                }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+            d.in_watchlist = Boolean(data.added);
+            renderNetflixCatalogPanel(type);
+            if (typeof showToast === 'function') {
+                showToast(data.message || (data.added ? 'Added to "★ WATCHLIST"' : 'Removed from "★ WATCHLIST"'), 'success');
+            }
+        } catch (err) {
+            if (typeof showToast === 'function') showToast(err.message || 'Watchlist error', 'error');
+        }
+    }
+
+    function closeNetflixCatalog(type) {
+        const panel = document.getElementById(`${type}CatalogPanel`);
+        if (panel) {
+            panel.style.display = 'none';
+            panel.innerHTML = '';
+        }
+        if (state.browsingCatalog) delete state.browsingCatalog[type];
+        const listEl = document.getElementById(`${type}List`);
+        if (listEl) listEl.classList.remove('has-browsing');
+        document.querySelectorAll(`#${type}List .category-item.is-browsing`).forEach(el => el.classList.remove('is-browsing'));
+    }
+
     async function saveFilters() {
-        const btns = document.querySelectorAll('#saveFiltersBtn, .tab-content .btn, #stickySaveBar .btn');
+        const btns = document.querySelectorAll('.tab-content .btn, #stickySaveBar .btn');
         btns.forEach(b => { if (b.innerText.includes('Save')) b.disabled = true; });
 
         const getSelected = (type) => {
@@ -3782,7 +4710,7 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         state.renderedTabs = { live: false, vod: false, series: false };
         await Promise.allSettled([
             loadProviders(),
-            loadCategories(),
+            loadCategories(true),
             loadUsers(),
             loadStreams(),
             loadVpnProxy()
@@ -5967,7 +6895,7 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         restoreCachedGluetunCreds();
         await Promise.allSettled([
             loadProviders(),
-            loadCategories(),
+            loadCategories(true),
             loadUsers(),
             loadStreams(),
             loadVpnProxy()

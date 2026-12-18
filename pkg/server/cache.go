@@ -198,6 +198,20 @@ func (g *inFlightGroup) Start(key string) (waited bool, doneFunc func()) {
 	}
 }
 
+// Do executes fn with singleflight coalescing and panic safety.
+func (g *inFlightGroup) Do(key string, fn func()) {
+	if g == nil {
+		fn()
+		return
+	}
+	waited, done := g.Start(key)
+	if waited {
+		return
+	}
+	defer done()
+	fn()
+}
+
 // chunkCache caches short-lived immutable HLS video segments (.ts chunks) in memory with a strict byte limit.
 type chunkCache struct {
 	ttl          time.Duration
@@ -206,6 +220,8 @@ type chunkCache struct {
 	mu           sync.RWMutex
 	entries      map[string]*list.Element
 	evictList    *list.List
+	stopCh       chan struct{}
+	stopOnce     sync.Once
 }
 
 func newChunkCache(ttl time.Duration) *chunkCache {
@@ -217,29 +233,44 @@ func newChunkCache(ttl time.Duration) *chunkCache {
 		maxBytes:  64 * 1024 * 1024, // 64 MB RAM limit for chunks
 		entries:   make(map[string]*list.Element),
 		evictList: list.New(),
+		stopCh:    make(chan struct{}),
 	}
 	go cc.cleanupLoop()
 	return cc
 }
 
+func (c *chunkCache) Stop() {
+	if c == nil {
+		return
+	}
+	c.stopOnce.Do(func() {
+		close(c.stopCh)
+	})
+}
+
 func (c *chunkCache) cleanupLoop() {
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
-	for range ticker.C {
-		c.mu.Lock()
-		now := time.Now()
-		// Evict expired entries from back to front
-		for elem := c.evictList.Back(); elem != nil; {
-			prev := elem.Prev()
-			entry := elem.Value.(*cachedResponse)
-			if now.Sub(entry.storedAt) > c.ttl {
-				c.evictList.Remove(elem)
-				delete(c.entries, entry.key)
-				c.currentBytes -= entry.sizeBytes
+	for {
+		select {
+		case <-c.stopCh:
+			return
+		case <-ticker.C:
+			c.mu.Lock()
+			now := time.Now()
+			// Evict expired entries from back to front
+			for elem := c.evictList.Back(); elem != nil; {
+				prev := elem.Prev()
+				entry := elem.Value.(*cachedResponse)
+				if now.Sub(entry.storedAt) > c.ttl {
+					c.evictList.Remove(elem)
+					delete(c.entries, entry.key)
+					c.currentBytes -= entry.sizeBytes
+				}
+				elem = prev
 			}
-			elem = prev
+			c.mu.Unlock()
 		}
-		c.mu.Unlock()
 	}
 }
 

@@ -418,10 +418,14 @@ func (h *StreamHub) TryAttachDirectTap(ctx *gin.Context, candidateKeys ...string
 // GetActiveStreamsInfo returns a summary of all channels currently being watched.
 func (h *StreamHub) GetActiveStreamsInfo() []ActiveStreamInfo {
 	h.mu.Lock()
-	defer h.mu.Unlock()
+	snapshot := make(map[string]*streamRelay, len(h.relays))
+	for k, r := range h.relays {
+		snapshot[k] = r
+	}
+	h.mu.Unlock()
 
 	var list []ActiveStreamInfo
-	for key, r := range h.relays {
+	for key, r := range snapshot {
 		r.mu.Lock()
 		ips := make([]string, 0, len(r.subscribers))
 		for sub := range r.subscribers {
@@ -503,6 +507,10 @@ func (h *StreamHub) TryPlaySharedStream(ctx *gin.Context, cfg *Config, client *h
 	}
 
 	relay.mu.Lock()
+	if !relay.active {
+		relay.mu.Unlock()
+		return false
+	}
 	relay.subscribers[sub] = true
 	viewersCount := len(relay.subscribers)
 	contentType := relay.contentType
@@ -578,12 +586,34 @@ func (h *StreamHub) TryPlaySharedStream(ctx *gin.Context, cfg *Config, client *h
 	return true
 }
 
+func (r *streamRelay) setConnCancel(cancel context.CancelFunc) {
+	r.mu.Lock()
+	old := r.connCancel
+	r.connCancel = cancel
+	r.mu.Unlock()
+	if old != nil {
+		old()
+	}
+}
+
+func (r *streamRelay) cancelConn() {
+	r.mu.Lock()
+	cancel := r.connCancel
+	r.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
 func (r *streamRelay) startUpstream(ctx context.Context, cfg *Config, client *http.Client) {
 	connCtx, connCancel := context.WithCancel(ctx)
-	r.connCancel = connCancel
+	r.setConnCancel(connCancel)
 
 	resp, err := r.openConn(connCtx, cfg, client, r.oriURL)
 	if err != nil || (resp != nil && resp.StatusCode >= 400) {
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
 		if err == nil {
 			err = fmt.Errorf("upstream returned status %d", resp.StatusCode)
 		}
@@ -677,15 +707,14 @@ func (r *streamRelay) runStreamLoop(ctx context.Context, cfg *Config, client *ht
 		r.mu.Unlock()
 	}()
 
-	var partial []byte
+	var partialBuf [tsPacket]byte
+	partialLen := 0
 	openedAt := time.Now()
 
 	// Watchdog timer: drops connection if upstream is silent for stallTimeout
 	watchdog := time.AfterFunc(stallTimeout, func() {
-		if r.connCancel != nil {
-			log.Printf("[iptv-proxy] Upstream for %s stalled (>%v silent), dropping for reconnect", r.streamKey, stallTimeout)
-			r.connCancel()
-		}
+		log.Printf("[iptv-proxy] Upstream for %s stalled (>%v silent), dropping for reconnect", r.streamKey, stallTimeout)
+		r.cancelConn()
 	})
 	defer watchdog.Stop()
 
@@ -703,31 +732,69 @@ func (r *streamRelay) runStreamLoop(ctx context.Context, cfg *Config, client *ht
 		n, readErr := currentReader.Read(chunk.data)
 		if n > 0 {
 			watchdog.Reset(stallTimeout)
-			if len(partial) > 0 {
-				// Reassemble partial packet from previous read
-				combined := append(partial, chunk.data[:n]...)
-				partial = nil
-				if r.ts {
-					whole := len(combined) - (len(combined) % tsPacket)
-					partial = append(partial, combined[whole:]...)
-					combined = combined[:whole]
+			if partialLen > 0 {
+				// Reassemble partial packet from previous read without heap slice growth
+				pChunk := acquireChunk()
+				prevLen := partialLen
+				copy(pChunk.data, partialBuf[:prevLen])
+				total := prevLen + n
+				partialLen = 0
+				if total <= len(pChunk.data) {
+					copy(pChunk.data[prevLen:], chunk.data[:n])
+				} else {
+					// Fallback if chunk is at max capacity
+					combined := make([]byte, total)
+					copy(combined, pChunk.data[:total-n])
+					copy(combined[total-n:], chunk.data[:n])
+					if r.ts {
+						whole := total - (total % tsPacket)
+						partialLen = copy(partialBuf[:], combined[whole:])
+						total = whole
+					}
+					if total > 0 {
+						// Split into chunk-sized broadcasts
+						for off := 0; off < total; {
+							take := total - off
+							if take > len(pChunk.data) {
+								take = len(pChunk.data)
+							}
+							subChunk := acquireChunk()
+							copy(subChunk.data, combined[off:off+take])
+							subChunk.n = take
+							if !r.broadcast(subChunk) {
+								subChunk.Release()
+								pChunk.Release()
+								chunk.Release()
+								return
+							}
+							subChunk.Release()
+							off += take
+						}
+					}
+					pChunk.Release()
+					goto afterBroadcast
 				}
-				if len(combined) > 0 {
-					pChunk := acquireChunk()
-					copy(pChunk.data, combined)
-					pChunk.n = len(combined)
+				if r.ts {
+					whole := total - (total % tsPacket)
+					if whole < total {
+						partialLen = copy(partialBuf[:], pChunk.data[whole:total])
+					}
+					total = whole
+				}
+				pChunk.n = total
+				if pChunk.n > 0 {
 					if !r.broadcast(pChunk) {
 						pChunk.Release()
 						chunk.Release()
 						return
 					}
-					pChunk.Release()
 				}
+				pChunk.Release()
 			} else {
 				if r.ts {
 					whole := n - (n % tsPacket)
 					if whole < n {
-						partial = append(partial, chunk.data[whole:n]...)
+						partialLen = copy(partialBuf[:], chunk.data[whole:n])
 					}
 					chunk.n = whole
 				} else {
@@ -742,6 +809,7 @@ func (r *streamRelay) runStreamLoop(ctx context.Context, cfg *Config, client *ht
 				}
 			}
 		}
+	afterBroadcast:
 		chunk.Release()
 
 		if readErr == nil {
@@ -750,7 +818,7 @@ func (r *streamRelay) runStreamLoop(ctx context.Context, cfg *Config, client *ht
 
 		// Read error / EOF / Drop -> Reconnect or failover across backup URLs while viewers are still waiting
 		_ = currentResp.Body.Close()
-		partial = nil
+		partialLen = 0
 		watchdog.Stop()
 
 		if time.Since(openedAt) >= healthyAfter {
@@ -794,11 +862,8 @@ func (r *streamRelay) runStreamLoop(ctx context.Context, cfg *Config, client *ht
 				return
 			}
 
-			if r.connCancel != nil {
-				r.connCancel()
-			}
 			newConnCtx, newConnCancel := context.WithCancel(ctx)
-			r.connCancel = newConnCancel
+			r.setConnCancel(newConnCancel)
 
 			// Try candidate URLs in rotation
 			targetDialURL := candidateURLs[(attempt-1)%len(candidateURLs)]

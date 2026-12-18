@@ -11,8 +11,11 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
+
+var slotIDCounter atomic.Int64
 
 // UserItem represents an authorized client account on the proxy.
 type UserItem struct {
@@ -119,31 +122,33 @@ func (s *UserSlots) Acquire(maxLimit int, clientIP string, streamID, streamURL s
 		}
 	}
 
-	// 2. Check if same device switched to a different stream (replace old slot)
-	sameIPIdx := -1
-	for i, sl := range s.slots {
-		if sl.IP == clientIP {
-			sameIPIdx = i
-			break
+	// 2. If connection limit is reached, evict an older slot from the same IP first (e.g. zapping/reconnect)
+	if maxLimit > 0 && len(s.slots) >= maxLimit {
+		sameIPIdx := -1
+		for i, sl := range s.slots {
+			if sl.IP == clientIP {
+				sameIPIdx = i
+				break
+			}
 		}
-	}
 
-	if sameIPIdx >= 0 {
-		old := s.slots[sameIPIdx]
-		if old.Cancel != nil {
-			old.Cancel()
+		if sameIPIdx >= 0 {
+			old := s.slots[sameIPIdx]
+			if old.Cancel != nil {
+				old.Cancel()
+			}
+			s.slots = append(s.slots[:sameIPIdx], s.slots[sameIPIdx+1:]...)
+			log.Printf("[iptv-proxy] User stream switch: IP %s changed from %s to %s", clientIP, old.StreamID, streamID)
+		} else {
+			// Limit exceeded by another device/IP
+			return nil, false
 		}
-		s.slots = append(s.slots[:sameIPIdx], s.slots[sameIPIdx+1:]...)
-		log.Printf("[iptv-proxy] User stream switch: IP %s changed from %s to %s", clientIP, old.StreamID, streamID)
-	} else if maxLimit > 0 && len(s.slots) >= maxLimit {
-		// Limit exceeded by another device/IP
-		return nil, false
 	}
 
 	// 3. Create new session
 	now := time.Now()
 	slot := &UserSlot{
-		ID:           fmt.Sprintf("slot_%d", now.UnixNano()),
+		ID:           fmt.Sprintf("slot_%d_%d", now.UnixNano(), slotIDCounter.Add(1)),
 		IP:           clientIP,
 		StreamID:     streamID,
 		StreamURL:    streamURL,
@@ -240,7 +245,7 @@ func (m *UserManager) Load(defaultUser, defaultPassword string) {
 					CreatedAt:      time.Now(),
 				},
 			}
-			go m.saveUnlocked()
+			_ = m.saveUnlocked()
 		}
 		return
 	}
@@ -268,7 +273,7 @@ func (m *UserManager) Load(defaultUser, defaultPassword string) {
 			CreatedAt:      time.Now(),
 		})
 		m.Users = users
-		go m.saveUnlocked()
+		_ = m.saveUnlocked()
 		return
 	}
 
@@ -277,17 +282,12 @@ func (m *UserManager) Load(defaultUser, defaultPassword string) {
 }
 
 func (m *UserManager) saveUnlocked() error {
-	dir := filepath.Dir(m.Path)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		log.Printf("[iptv-proxy] error creating directory %s for users: %v", dir, err)
-	}
-
 	bytes, err := json.MarshalIndent(m.Users, "", "  ")
 	if err != nil {
 		return err
 	}
 
-	err = ioutil.WriteFile(m.Path, bytes, 0644)
+	err = WriteFileAtomic(m.Path, bytes, 0600)
 	if err != nil {
 		log.Printf("[iptv-proxy] error saving users to %s: %v", m.Path, err)
 		return err

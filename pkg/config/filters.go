@@ -6,7 +6,6 @@ import (
 	"io/ioutil"
 	"log"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -60,6 +59,19 @@ type CustomImportBatch struct {
 	OfflineCount int    `json:"offline_count"`
 }
 
+// WatchlistItem represents a user-bookmarked movie or series for the TiviMate "À VOIR" section.
+type WatchlistItem struct {
+	ID      string `json:"id"`
+	Type    string `json:"type"` // "vod" or "series"
+	Title   string `json:"title"`
+	Poster  string `json:"poster,omitempty"`
+	Year    string `json:"year,omitempty"`
+	Genre   string `json:"genre,omitempty"`
+	Rating  string `json:"rating,omitempty"`
+	Plot    string `json:"plot,omitempty"`
+	AddedAt string `json:"added_at,omitempty"`
+}
+
 type FilterData struct {
 	AllowedLiveCategories   []string             `json:"allowed_live_categories"`
 	AllowedVODCategories    []string             `json:"allowed_vod_categories"`
@@ -67,6 +79,7 @@ type FilterData struct {
 	ExcludedMusicChannels   []string             `json:"excluded_music_channels,omitempty"`
 	CustomMusicChannels     []CustomMusicChannel `json:"custom_music_channels,omitempty"`
 	CustomImportBatches     []CustomImportBatch  `json:"custom_import_batches,omitempty"`
+	Watchlist               []WatchlistItem      `json:"watchlist,omitempty"`
 }
 
 type Filters struct {
@@ -154,12 +167,7 @@ func (f *Filters) saveUnlocked() error {
 		return err
 	}
 
-	dir := filepath.Dir(f.Path)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		log.Printf("[iptv-proxy] error creating directory %s for filters: %v", dir, err)
-	}
-
-	err = ioutil.WriteFile(f.Path, bytes, 0644)
+	err = WriteFileAtomic(f.Path, bytes, 0644)
 	if err != nil {
 		log.Printf("[iptv-proxy] error writing filters file at %s: %v", f.Path, err)
 		return err
@@ -510,6 +518,45 @@ func (f *Filters) ClearCustomMusicChannels() error {
 	f.Data.CustomMusicChannels = nil
 	f.Data.CustomImportBatches = nil
 	return f.saveUnlocked()
+}
+
+func (f *Filters) GetWatchlist(itemType string) []WatchlistItem {
+	f.RLock()
+	defer f.RUnlock()
+	var out []WatchlistItem
+	for _, it := range f.Data.Watchlist {
+		if itemType == "" || it.Type == itemType {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+func (f *Filters) IsInWatchlist(itemType, id string) bool {
+	f.RLock()
+	defer f.RUnlock()
+	for _, it := range f.Data.Watchlist {
+		if it.Type == itemType && it.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *Filters) ToggleWatchlist(item WatchlistItem) (bool, error) {
+	f.Lock()
+	defer f.Unlock()
+	for i, existing := range f.Data.Watchlist {
+		if existing.Type == item.Type && existing.ID == item.ID {
+			f.Data.Watchlist = append(f.Data.Watchlist[:i], f.Data.Watchlist[i+1:]...)
+			return false, f.saveUnlocked()
+		}
+	}
+	if item.AddedAt == "" {
+		item.AddedAt = time.Now().UTC().Format(time.RFC3339)
+	}
+	f.Data.Watchlist = append([]WatchlistItem{item}, f.Data.Watchlist...)
+	return true, f.saveUnlocked()
 }
 
 func (f *Filters) IsAllowed(categoryType string, categoryName string) bool {

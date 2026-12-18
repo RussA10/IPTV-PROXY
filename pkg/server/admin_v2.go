@@ -17,12 +17,6 @@ import (
 func (c *Config) registerAdminV2Routes(admin *gin.RouterGroup) {
 	admin.GET("/api/v2/settings", c.adminV2GetSettings)
 	admin.POST("/api/v2/settings", c.adminV2SaveSettings)
-	admin.POST("/api/v2/api-keys", c.adminV2CreateAPIKey)
-	admin.DELETE("/api/v2/api-keys/:id", c.adminV2DeleteAPIKey)
-	admin.POST("/api/v2/notifications/test", c.adminV2TestNotification)
-
-	admin.GET("/api/v2/stats", c.adminV2GetStats)
-	admin.POST("/api/v2/stats/probe", c.adminV2ProbeProviders)
 
 	admin.GET("/api/v2/system/health", c.adminV2GetSystemHealth)
 	admin.GET("/api/v2/system/logs", c.adminV2GetSystemLogs)
@@ -57,17 +51,9 @@ func (c *Config) adminV2SaveSettings(ctx *gin.Context) {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": "Invalid settings payload: " + err.Error()})
 		return
 	}
-	// Preserve existing API keys unless explicitly managed via /api/v2/api-keys
-	existing := c.ProxyConfig.Settings.Get()
-	if len(next.Notifications.APIKeys) == 0 && len(existing.Notifications.APIKeys) > 0 {
-		next.Notifications.APIKeys = existing.Notifications.APIKeys
-	}
 	if err := c.ProxyConfig.Settings.Update(next); err != nil {
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save settings: " + err.Error()})
 		return
-	}
-	if c.statsCollector != nil {
-		c.statsCollector.AddHealthLog("info", "system", "Settings", "Global v2.0 settings updated")
 	}
 	ctx.JSON(http.StatusOK, gin.H{
 		"status":   "saved",
@@ -75,79 +61,8 @@ func (c *Config) adminV2SaveSettings(ctx *gin.Context) {
 	})
 }
 
-func (c *Config) adminV2CreateAPIKey(ctx *gin.Context) {
-	if c.ProxyConfig == nil || c.ProxyConfig.Settings == nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "Settings manager not initialized"})
-		return
-	}
-	var req struct {
-		Name string `json:"name"`
-	}
-	if err := ctx.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.Name) == "" {
-		req.Name = "API Token"
-	}
-	item, err := c.ProxyConfig.Settings.CreateAPIKey(strings.TrimSpace(req.Name))
-	if err != nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	ctx.JSON(http.StatusOK, item)
-}
-
-func (c *Config) adminV2DeleteAPIKey(ctx *gin.Context) {
-	if c.ProxyConfig == nil || c.ProxyConfig.Settings == nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "Settings manager not initialized"})
-		return
-	}
-	id := ctx.Param("id")
-	if err := c.ProxyConfig.Settings.DeleteAPIKey(id); err != nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	ctx.JSON(http.StatusOK, gin.H{"status": "deleted"})
-}
-
-func (c *Config) adminV2TestNotification(ctx *gin.Context) {
-	if c.statsCollector == nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "Stats collector not initialized"})
-		return
-	}
-	c.statsCollector.dispatchWebhook(HealthLogEntry{
-		ID:        "test",
-		Timestamp: time.Now().UTC().Format(time.RFC3339),
-		Level:     "info",
-		Category:  "system",
-		Source:    "Notification Test",
-		Message:   "Test alert from IPTV Provider Manager v2.0",
-	})
-	ctx.JSON(http.StatusOK, gin.H{"status": "dispatched"})
-}
-
-func (c *Config) adminV2GetStats(ctx *gin.Context) {
-	if c.statsCollector == nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "Stats collector not initialized"})
-		return
-	}
-	rangeKey := ctx.DefaultQuery("range", "24h")
-	ctx.JSON(http.StatusOK, c.statsCollector.GetOverview(rangeKey))
-}
-
-func (c *Config) adminV2ProbeProviders(ctx *gin.Context) {
-	if c.statsCollector == nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "Stats collector not initialized"})
-		return
-	}
-	c.statsCollector.ProbeProviders()
-	rangeKey := ctx.DefaultQuery("range", "24h")
-	ctx.JSON(http.StatusOK, c.statsCollector.GetOverview(rangeKey))
-}
-
 func (c *Config) adminV2GetSystemHealth(ctx *gin.Context) {
-	if c.statsCollector == nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "Stats collector not initialized"})
-		return
-	}
-	ctx.JSON(http.StatusOK, c.statsCollector.GetSystemHealth())
+	ctx.JSON(http.StatusOK, c.getSystemHealth())
 }
 
 func (c *Config) adminV2GetSystemLogs(ctx *gin.Context) {
@@ -224,9 +139,6 @@ func (c *Config) adminV2ImportBackup(ctx *gin.Context) {
 	}
 	if c.userManager != nil && len(bundle.Users) > 0 {
 		_ = c.userManager.Save(bundle.Users)
-	}
-	if c.statsCollector != nil {
-		c.statsCollector.AddHealthLog("info", "system", "Backup", "Configuration backup imported")
 	}
 	ctx.JSON(http.StatusOK, gin.H{"status": "restored"})
 }

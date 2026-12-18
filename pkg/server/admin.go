@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"embed"
 	"encoding/binary"
 	"encoding/json"
@@ -72,15 +73,17 @@ func (c *Config) adminRoutes(r *gin.RouterGroup) {
 			return
 		}
 
-		// 1. Check dedicated admin credentials
+		// 1. Check dedicated admin credentials using constant-time comparison
 		creds := c.getAdminCredentials()
-		if user == creds.Username && pass == creds.Password {
+		userMatch := subtle.ConstantTimeCompare([]byte(user), []byte(creds.Username)) == 1
+		passMatch := subtle.ConstantTimeCompare([]byte(pass), []byte(creds.Password)) == 1
+		if userMatch && passMatch {
 			ctx.Set("admin_user", user)
 			ctx.Next()
 			return
 		}
 
-		// 2. Also allow any player user in userManager
+		// 2. Also allow any enabled user in userManager
 		if c.userManager != nil {
 			if u, ok := c.userManager.Authenticate(user, pass); ok && u.Enabled {
 				ctx.Set("admin_user", u.Username)
@@ -99,6 +102,10 @@ func (c *Config) adminRoutes(r *gin.RouterGroup) {
 
 	// API endpoints
 	admin.GET("/api/categories", c.adminGetCategories)
+	admin.GET("/api/categories/items", c.adminGetCategoryItems)
+	admin.GET("/api/categories/item-detail", c.adminGetCategoryItemDetail)
+	admin.GET("/api/watchlist", c.adminGetWatchlist)
+	admin.POST("/api/watchlist/toggle", c.adminToggleWatchlist)
 	admin.POST("/api/filters", c.adminSaveFilters)
 	admin.GET("/api/music-channels/custom", c.adminGetCustomMusicChannels)
 	admin.POST("/api/music-channels/import", c.adminImportMusicM3U)
@@ -194,10 +201,516 @@ func (c *Config) adminRoutes(r *gin.RouterGroup) {
 	})
 }
 
+func (c *Config) adminGetCategoryItems(ctx *gin.Context) {
+	catType := strings.ToLower(strings.TrimSpace(ctx.Query("type")))
+	catID := strings.TrimSpace(ctx.Query("category_id"))
+	query := strings.ToLower(strings.TrimSpace(ctx.Query("q")))
+	if (catType != "vod" && catType != "series") || (catID == "" && query == "") {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "type (vod|series) and either category_id or q are required"})
+		return
+	}
+
+	enabled := c.GetEnabledProvidersOrFallback()
+	if len(enabled) == 0 {
+		ctx.JSON(http.StatusOK, gin.H{"type": catType, "category_id": catID, "items": []interface{}{}})
+		return
+	}
+
+	type catalogPosterItem struct {
+		ID       string `json:"id"`
+		Title    string `json:"title"`
+		Poster   string `json:"poster"`
+		Rating   string `json:"rating,omitempty"`
+		Year     string `json:"year,omitempty"`
+		Genre    string `json:"genre,omitempty"`
+		Plot     string `json:"plot,omitempty"`
+		Category string `json:"category,omitempty"`
+	}
+
+	items := make([]catalogPosterItem, 0)
+
+	// Global search across enabled categories when category_id is empty and q is provided
+	if catID == "" && query != "" {
+		const maxResults = 240
+		for _, prov := range enabled {
+			if len(items) >= maxResults {
+				break
+			}
+			client, err := getClientForProvider(prov)
+			if err != nil {
+				continue
+			}
+			prefix := ""
+			if len(enabled) > 1 {
+				prefix = fmt.Sprintf("[%s] ", prov.Name)
+			}
+			isCatAllowed := func(name string) bool {
+				if c.ProxyConfig == nil || c.ProxyConfig.Filters == nil {
+					return true
+				}
+				return c.ProxyConfig.Filters.IsAllowed(catType, name) || (prefix != "" && c.ProxyConfig.Filters.IsAllowed(catType, prefix+name))
+			}
+
+			allowedCatNames := make(map[string]string)
+			if catType == "vod" {
+				if cats, errC := client.GetVideoOnDemandCategories(); errC == nil {
+					for _, cat := range cats {
+						if isCatAllowed(cat.Name) {
+							allowedCatNames[fmt.Sprint(cat.ID)] = cat.Name
+						}
+					}
+				}
+				streams, errS := client.GetVideoOnDemandStreams("")
+				if errS != nil {
+					continue
+				}
+				for _, st := range streams {
+					catName, ok := allowedCatNames[fmt.Sprint(int(st.CategoryID))]
+					if !ok || !strings.Contains(strings.ToLower(st.Name), query) {
+						continue
+					}
+					rating := ""
+					if float64(st.Rating) > 0 {
+						rating = fmt.Sprintf("%.1f", float64(st.Rating))
+					} else if float64(st.Rating5based) > 0 {
+						rating = fmt.Sprintf("%.1f", float64(st.Rating5based)*2)
+					}
+					items = append(items, catalogPosterItem{
+						ID:       fmt.Sprint(int(st.ID)),
+						Title:    st.Name,
+						Poster:   strings.TrimSpace(st.Icon),
+						Rating:   rating,
+						Category: catName,
+					})
+					if len(items) >= maxResults {
+						break
+					}
+				}
+			} else {
+				if cats, errC := client.GetSeriesCategories(); errC == nil {
+					for _, cat := range cats {
+						if isCatAllowed(cat.Name) {
+							allowedCatNames[fmt.Sprint(cat.ID)] = cat.Name
+						}
+					}
+				}
+				seriesList, errS := client.GetSeries("")
+				if errS != nil {
+					continue
+				}
+				for _, sr := range seriesList {
+					catKey := ""
+					if sr.CategoryID != nil {
+						catKey = fmt.Sprint(int(*sr.CategoryID))
+					}
+					catName, ok := allowedCatNames[catKey]
+					if !ok || !strings.Contains(strings.ToLower(sr.Name), query) {
+						continue
+					}
+					rating := ""
+					if float64(sr.Rating5) > 0 {
+						rating = fmt.Sprintf("%.1f", float64(sr.Rating5)*2)
+					} else if int(sr.Rating) > 0 {
+						rating = fmt.Sprint(int(sr.Rating))
+					}
+					year := strings.TrimSpace(sr.ReleaseDate)
+					if len(year) >= 4 {
+						year = year[:4]
+					}
+					items = append(items, catalogPosterItem{
+						ID:       fmt.Sprint(int(sr.SeriesID)),
+						Title:    sr.Name,
+						Poster:   strings.TrimSpace(sr.Cover),
+						Rating:   rating,
+						Year:     year,
+						Genre:    strings.TrimSpace(sr.Genre),
+						Plot:     strings.TrimSpace(sr.Plot),
+						Category: catName,
+					})
+					if len(items) >= maxResults {
+						break
+					}
+				}
+			}
+		}
+
+		sort.SliceStable(items, func(i, j int) bool {
+			ci := strings.ToLower(items[i].Category)
+			cj := strings.ToLower(items[j].Category)
+			if ci != cj {
+				return ci < cj
+			}
+			return strings.ToLower(items[i].Title) < strings.ToLower(items[j].Title)
+		})
+
+		ctx.JSON(http.StatusOK, gin.H{
+			"type":        catType,
+			"category_id": "",
+			"query":       query,
+			"items":       items,
+		})
+		return
+	}
+
+	provIdx := 0
+	origCatID := catID
+	if strings.HasPrefix(catID, "p") {
+		if parts := strings.SplitN(strings.TrimPrefix(catID, "p"), "_", 2); len(parts) == 2 {
+			if idx, err := strconv.Atoi(parts[0]); err == nil && idx >= 0 && idx < len(enabled) {
+				provIdx = idx
+				origCatID = parts[1]
+			}
+		}
+	} else if len(enabled) > 1 {
+		provIdx, origCatID = DecodeVirtualCategoryID(catID, len(enabled))
+		if provIdx < 0 || provIdx >= len(enabled) {
+			provIdx = 0
+		}
+	}
+
+	client, err := getClientForProvider(enabled[provIdx])
+	if err != nil {
+		ctx.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+		return
+	}
+
+	if catType == "vod" {
+		streams, err := client.GetVideoOnDemandStreams(origCatID)
+		if err != nil {
+			ctx.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+			return
+		}
+		for _, st := range streams {
+			rating := ""
+			if float64(st.Rating) > 0 {
+				rating = fmt.Sprintf("%.1f", float64(st.Rating))
+			} else if float64(st.Rating5based) > 0 {
+				rating = fmt.Sprintf("%.1f", float64(st.Rating5based)*2)
+			}
+			items = append(items, catalogPosterItem{
+				ID:     fmt.Sprint(int(st.ID)),
+				Title:  st.Name,
+				Poster: strings.TrimSpace(st.Icon),
+				Rating: rating,
+			})
+		}
+	} else {
+		seriesList, err := client.GetSeries(origCatID)
+		if err != nil {
+			ctx.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+			return
+		}
+		for _, sr := range seriesList {
+			rating := ""
+			if float64(sr.Rating5) > 0 {
+				rating = fmt.Sprintf("%.1f", float64(sr.Rating5)*2)
+			} else if int(sr.Rating) > 0 {
+				rating = fmt.Sprint(int(sr.Rating))
+			}
+			year := strings.TrimSpace(sr.ReleaseDate)
+			if len(year) >= 4 {
+				year = year[:4]
+			}
+			items = append(items, catalogPosterItem{
+				ID:     fmt.Sprint(int(sr.SeriesID)),
+				Title:  sr.Name,
+				Poster: strings.TrimSpace(sr.Cover),
+				Rating: rating,
+				Year:   year,
+				Genre:  strings.TrimSpace(sr.Genre),
+				Plot:   strings.TrimSpace(sr.Plot),
+			})
+		}
+	}
+
+	ctx.JSON(http.StatusOK, gin.H{
+		"type":        catType,
+		"category_id": catID,
+		"items":       items,
+	})
+}
+
+func (c *Config) adminGetCategoryItemDetail(ctx *gin.Context) {
+	itemType := strings.ToLower(strings.TrimSpace(ctx.Query("type")))
+	rawID := strings.TrimSpace(ctx.Query("id"))
+	if (itemType != "vod" && itemType != "series") || rawID == "" {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "type (vod|series) and id are required"})
+		return
+	}
+
+	enabled := c.GetEnabledProvidersOrFallback()
+	if len(enabled) == 0 {
+		ctx.JSON(http.StatusBadGateway, gin.H{"error": "No IPTV providers configured"})
+		return
+	}
+
+	targetStreamType := "movie"
+	if itemType == "series" {
+		targetStreamType = "series"
+	}
+	targetProv, origID := c.ResolveTargetStream(targetStreamType, rawID)
+	if targetProv.XtreamBaseURL == "" {
+		targetProv = enabled[0]
+		origID = rawID
+	}
+
+	client, err := getClientForProvider(targetProv)
+	if err != nil {
+		ctx.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+		return
+	}
+
+	action := "get_vod_info"
+	q := url.Values{}
+	if itemType == "vod" {
+		q.Set("vod_id", origID)
+	} else {
+		action = "get_series_info"
+		q.Set("series_id", origID)
+	}
+
+	subResp, _, errAction := client.Action(c.ProxyConfig, action, q)
+	if errAction != nil {
+		ctx.JSON(http.StatusBadGateway, gin.H{"error": errAction.Error()})
+		return
+	}
+
+	b, _ := json.Marshal(subResp)
+	var rawMap map[string]interface{}
+	if errU := unmarshalJSONUseNumber(b, &rawMap); errU != nil {
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to parse item details"})
+		return
+	}
+
+	infoMap, _ := rawMap["info"].(map[string]interface{})
+	if infoMap == nil {
+		infoMap = map[string]interface{}{}
+	}
+	movieData, _ := rawMap["movie_data"].(map[string]interface{})
+
+	strVal := func(m map[string]interface{}, keys ...string) string {
+		for _, k := range keys {
+			if v, ok := m[k]; ok && v != nil {
+				s := strings.TrimSpace(fmt.Sprint(v))
+				if s != "" && s != "<nil>" {
+					return s
+				}
+			}
+		}
+		return ""
+	}
+
+	backdrop := ""
+	if bp, ok := infoMap["backdrop_path"].([]interface{}); ok && len(bp) > 0 {
+		backdrop = strings.TrimSpace(fmt.Sprint(bp[0]))
+	} else if bpStr, ok := infoMap["backdrop_path"].(string); ok {
+		backdrop = strings.TrimSpace(bpStr)
+	}
+	poster := strVal(infoMap, "movie_image", "cover_big", "cover", "stream_icon")
+	if backdrop == "" {
+		backdrop = poster
+	}
+
+	year := strVal(infoMap, "releasedate", "releaseDate", "year")
+	if len(year) >= 4 {
+		year = year[:4]
+	}
+
+	ext := "mp4"
+	if movieData != nil {
+		if ce := strVal(movieData, "container_extension"); ce != "" {
+			ext = ce
+		}
+	}
+
+	type epItem struct {
+		ID      string `json:"id"`
+		Season  string `json:"season"`
+		Episode string `json:"episode"`
+		Title   string `json:"title"`
+		Ext     string `json:"ext"`
+	}
+	var episodes []epItem
+	if itemType == "series" {
+		if epsMap, ok := rawMap["episodes"].(map[string]interface{}); ok {
+			var seasons []string
+			for sKey := range epsMap {
+				seasons = append(seasons, sKey)
+			}
+			sort.Slice(seasons, func(i, j int) bool {
+				ni, ei := strconv.Atoi(seasons[i])
+				nj, ej := strconv.Atoi(seasons[j])
+				if ei == nil && ej == nil {
+					return ni < nj
+				}
+				return seasons[i] < seasons[j]
+			})
+			for _, sKey := range seasons {
+				arr, _ := epsMap[sKey].([]interface{})
+				for _, rawEp := range arr {
+					em, _ := rawEp.(map[string]interface{})
+					if em == nil {
+						continue
+					}
+					epExt := strVal(em, "container_extension")
+					if epExt == "" {
+						epExt = "mp4"
+					}
+					episodes = append(episodes, epItem{
+						ID:      strVal(em, "id"),
+						Season:  sKey,
+						Episode: strVal(em, "episode_num"),
+						Title:   strVal(em, "title"),
+						Ext:     epExt,
+					})
+				}
+			}
+		}
+	}
+
+	inWatchlist := false
+	if c.ProxyConfig != nil && c.ProxyConfig.Filters != nil {
+		inWatchlist = c.ProxyConfig.Filters.IsInWatchlist(itemType, rawID)
+	}
+
+	ctx.JSON(http.StatusOK, gin.H{
+		"id":                  rawID,
+		"type":                itemType,
+		"title":               strVal(infoMap, "name", "o_name"),
+		"poster":              poster,
+		"backdrop":            backdrop,
+		"plot":                strVal(infoMap, "plot", "description"),
+		"genre":               strVal(infoMap, "genre"),
+		"year":                year,
+		"rating":              strVal(infoMap, "rating", "rating_5based"),
+		"duration":            strVal(infoMap, "duration"),
+		"cast":                strVal(infoMap, "cast", "actors"),
+		"director":            strVal(infoMap, "director"),
+		"youtube_trailer":     strVal(infoMap, "youtube_trailer"),
+		"container_extension": ext,
+		"in_watchlist":        inWatchlist,
+		"episodes":            episodes,
+	})
+}
+
+func (c *Config) adminGetWatchlist(ctx *gin.Context) {
+	itemType := strings.ToLower(strings.TrimSpace(ctx.Query("type")))
+	if c.ProxyConfig == nil || c.ProxyConfig.Filters == nil {
+		ctx.JSON(http.StatusOK, gin.H{"items": []interface{}{}})
+		return
+	}
+	items := c.ProxyConfig.Filters.GetWatchlist(itemType)
+	if items == nil {
+		items = []config.WatchlistItem{}
+	}
+	ctx.JSON(http.StatusOK, gin.H{"items": items})
+}
+
+func (c *Config) adminToggleWatchlist(ctx *gin.Context) {
+	if c.ProxyConfig == nil || c.ProxyConfig.Filters == nil {
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "Filters manager not initialized"})
+		return
+	}
+	var item config.WatchlistItem
+	if err := ctx.ShouldBindJSON(&item); err != nil || item.ID == "" || (item.Type != "vod" && item.Type != "series") {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "Invalid watchlist payload"})
+		return
+	}
+	added, err := c.ProxyConfig.Filters.ToggleWatchlist(item)
+	if err != nil {
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if c.metadataCache != nil {
+		c.metadataCache.Clear()
+	}
+	ctx.JSON(http.StatusOK, gin.H{
+		"added":   added,
+		"items":   c.ProxyConfig.Filters.GetWatchlist(""),
+		"message": fmt.Sprintf("%s", map[bool]string{true: `Added to "★ WATCHLIST" (TiviMate)`, false: `Removed from "★ WATCHLIST"`}[added]),
+	})
+}
+
+type adminCatItem struct {
+	ID   string `json:"category_id"`
+	Name string `json:"category_name"`
+}
+
+type adminCategoriesCacheEntry struct {
+	live                  []adminCatItem
+	vod                   []adminCatItem
+	series                []adminCatItem
+	hasMusicCategory      bool
+	hasExactMusicCategory bool
+	warnings              []string
+	fetchedAt             time.Time
+}
+
+var (
+	adminCategoriesCacheMu sync.RWMutex
+	adminCategoriesCache   *adminCategoriesCacheEntry
+)
+
+const adminCategoriesCacheTTL = 10 * time.Minute
+
+func invalidateAdminCategoriesCache() {
+	adminCategoriesCacheMu.Lock()
+	adminCategoriesCache = nil
+	adminCategoriesCacheMu.Unlock()
+}
+
+func encodeAdminCatID(provIdx int, rawID interface{}) string {
+	catID := fmt.Sprint(rawID)
+	if provIdx > 0 {
+		if num, err := strconv.Atoi(catID); err == nil {
+			return strconv.Itoa(EncodeVirtualCategoryID(provIdx, num))
+		}
+		return fmt.Sprintf("p%d_%s", provIdx, catID)
+	}
+	return catID
+}
+
 func (c *Config) adminGetCategories(ctx *gin.Context) {
 	c.ProxyConfig.Filters.RLock()
 	filtersData := c.ProxyConfig.Filters.Data
 	c.ProxyConfig.Filters.RUnlock()
+
+	forceRefresh := ctx.Query("refresh") == "1" || ctx.Query("refresh") == "true"
+
+	if !forceRefresh {
+		adminCategoriesCacheMu.RLock()
+		cached := adminCategoriesCache
+		adminCategoriesCacheMu.RUnlock()
+		if cached != nil && time.Since(cached.fetchedAt) < adminCategoriesCacheTTL {
+			allLive := make([]adminCatItem, len(cached.live))
+			copy(allLive, cached.live)
+			if cached.hasMusicCategory && !cached.hasExactMusicCategory {
+				allLive = append(allLive, adminCatItem{
+					ID:   VirtualMusicCategoryID,
+					Name: VirtualMusicCategoryName,
+				})
+			}
+			if c.ProxyConfig != nil && c.ProxyConfig.Filters != nil && len(c.ProxyConfig.Filters.GetCustomMusicChannels()) > 0 {
+				allLive = append(allLive, adminCatItem{
+					ID:   VirtualInternetMusicCategoryID,
+					Name: VirtualInternetMusicCategoryName,
+				})
+			}
+			res := gin.H{
+				"live":       allLive,
+				"vod":        cached.vod,
+				"series":     cached.series,
+				"filters":    filtersData,
+				"active_url": c.XtreamBaseURL,
+				"cached":     true,
+			}
+			if len(cached.warnings) > 0 {
+				res["warnings"] = cached.warnings
+			}
+			ctx.JSON(http.StatusOK, res)
+			return
+		}
+	}
 
 	enabled := c.GetEnabledProvidersOrFallback()
 	if len(enabled) == 0 {
@@ -211,97 +724,140 @@ func (c *Config) adminGetCategories(ctx *gin.Context) {
 		return
 	}
 
-	type CatItem struct {
-		ID   string `json:"category_id"`
-		Name string `json:"category_name"`
+	type provResult struct {
+		live                  []adminCatItem
+		vod                   []adminCatItem
+		series                []adminCatItem
+		hasMusicCategory      bool
+		hasExactMusicCategory bool
+		warning               string
 	}
 
-	var allLive []CatItem
-	var allVod []CatItem
-	var allSeries []CatItem
+	results := make([]provResult, len(enabled))
+	var provWG sync.WaitGroup
+	for provIdx, prov := range enabled {
+		provWG.Add(1)
+		go func(idx int, p config.ProviderItem) {
+			defer provWG.Done()
+			client, err := getClientForProvider(p)
+			if err != nil {
+				results[idx].warning = fmt.Sprintf("%s: %v", p.Name, err)
+				return
+			}
+
+			prefix := ""
+			if len(enabled) > 1 {
+				prefix = fmt.Sprintf("[%s] ", p.Name)
+			}
+
+			var catWG sync.WaitGroup
+			catWG.Add(3)
+
+			go func() {
+				defer catWG.Done()
+				live, err := client.GetLiveCategories()
+				if err != nil {
+					return
+				}
+				items := make([]adminCatItem, 0, len(live))
+				for _, cat := range live {
+					if IsMusicCategoryName(cat.Name) {
+						results[idx].hasMusicCategory = true
+					}
+					if strings.EqualFold(strings.TrimSpace(cat.Name), VirtualMusicCategoryName) {
+						results[idx].hasExactMusicCategory = true
+					}
+					items = append(items, adminCatItem{
+						ID:   encodeAdminCatID(idx, cat.ID),
+						Name: prefix + cat.Name,
+					})
+				}
+				results[idx].live = items
+			}()
+
+			go func() {
+				defer catWG.Done()
+				vod, err := client.GetVideoOnDemandCategories()
+				if err != nil {
+					return
+				}
+				items := make([]adminCatItem, 0, len(vod))
+				for _, cat := range vod {
+					items = append(items, adminCatItem{
+						ID:   encodeAdminCatID(idx, cat.ID),
+						Name: prefix + cat.Name,
+					})
+				}
+				results[idx].vod = items
+			}()
+
+			go func() {
+				defer catWG.Done()
+				series, err := client.GetSeriesCategories()
+				if err != nil {
+					return
+				}
+				items := make([]adminCatItem, 0, len(series))
+				for _, cat := range series {
+					items = append(items, adminCatItem{
+						ID:   encodeAdminCatID(idx, cat.ID),
+						Name: prefix + cat.Name,
+					})
+				}
+				results[idx].series = items
+			}()
+
+			catWG.Wait()
+		}(provIdx, prov)
+	}
+	provWG.Wait()
+
+	var baseLive []adminCatItem
+	var allVod []adminCatItem
+	var allSeries []adminCatItem
 	var warnings []string
 	hasMusicCategory := false
 	hasExactMusicCategory := false
 
-	for provIdx, prov := range enabled {
-		client, err := getClientForProvider(prov)
-		if err != nil {
-			warnings = append(warnings, fmt.Sprintf("%s: %v", prov.Name, err))
-			continue
+	for _, r := range results {
+		if r.warning != "" {
+			warnings = append(warnings, r.warning)
 		}
-
-		prefix := ""
-		if len(enabled) > 1 {
-			prefix = fmt.Sprintf("[%s] ", prov.Name)
+		baseLive = append(baseLive, r.live...)
+		allVod = append(allVod, r.vod...)
+		allSeries = append(allSeries, r.series...)
+		if r.hasMusicCategory {
+			hasMusicCategory = true
 		}
-
-		if live, err := client.GetLiveCategories(); err == nil {
-			for _, cat := range live {
-				if IsMusicCategoryName(cat.Name) {
-					hasMusicCategory = true
-				}
-				if strings.EqualFold(strings.TrimSpace(cat.Name), VirtualMusicCategoryName) {
-					hasExactMusicCategory = true
-				}
-				catID := fmt.Sprint(cat.ID)
-				if provIdx > 0 {
-					if num, errP := strconv.Atoi(catID); errP == nil {
-						catID = strconv.Itoa(EncodeVirtualCategoryID(provIdx, num))
-					} else {
-						catID = fmt.Sprintf("p%d_%s", provIdx, catID)
-					}
-				}
-				allLive = append(allLive, CatItem{
-					ID:   catID,
-					Name: prefix + cat.Name,
-				})
-			}
-		}
-
-		if vod, err := client.GetVideoOnDemandCategories(); err == nil {
-			for _, cat := range vod {
-				catID := fmt.Sprint(cat.ID)
-				if provIdx > 0 {
-					if num, errP := strconv.Atoi(catID); errP == nil {
-						catID = strconv.Itoa(EncodeVirtualCategoryID(provIdx, num))
-					} else {
-						catID = fmt.Sprintf("p%d_%s", provIdx, catID)
-					}
-				}
-				allVod = append(allVod, CatItem{
-					ID:   catID,
-					Name: prefix + cat.Name,
-				})
-			}
-		}
-
-		if series, err := client.GetSeriesCategories(); err == nil {
-			for _, cat := range series {
-				catID := fmt.Sprint(cat.ID)
-				if provIdx > 0 {
-					if num, errP := strconv.Atoi(catID); errP == nil {
-						catID = strconv.Itoa(EncodeVirtualCategoryID(provIdx, num))
-					} else {
-						catID = fmt.Sprintf("p%d_%s", provIdx, catID)
-					}
-				}
-				allSeries = append(allSeries, CatItem{
-					ID:   catID,
-					Name: prefix + cat.Name,
-				})
-			}
+		if r.hasExactMusicCategory {
+			hasExactMusicCategory = true
 		}
 	}
 
+	if len(warnings) == 0 {
+		adminCategoriesCacheMu.Lock()
+		adminCategoriesCache = &adminCategoriesCacheEntry{
+			live:                  baseLive,
+			vod:                   allVod,
+			series:                allSeries,
+			hasMusicCategory:      hasMusicCategory,
+			hasExactMusicCategory: hasExactMusicCategory,
+			fetchedAt:             time.Now(),
+		}
+		adminCategoriesCacheMu.Unlock()
+	}
+
+	allLive := make([]adminCatItem, len(baseLive))
+	copy(allLive, baseLive)
 	if hasMusicCategory && !hasExactMusicCategory {
-		allLive = append(allLive, CatItem{
+		allLive = append(allLive, adminCatItem{
 			ID:   VirtualMusicCategoryID,
 			Name: VirtualMusicCategoryName,
 		})
 	}
 
 	if c.ProxyConfig != nil && c.ProxyConfig.Filters != nil && len(c.ProxyConfig.Filters.GetCustomMusicChannels()) > 0 {
-		allLive = append(allLive, CatItem{
+		allLive = append(allLive, adminCatItem{
 			ID:   VirtualInternetMusicCategoryID,
 			Name: VirtualInternetMusicCategoryName,
 		})
@@ -366,6 +922,7 @@ func (c *Config) adminSaveProviders(ctx *gin.Context) {
 	}
 
 	// Clear caches
+	invalidateAdminCategoriesCache()
 	if c.metadataCache != nil {
 		c.metadataCache.Clear()
 	}
@@ -1383,13 +1940,26 @@ func (c *Config) adminGetStreams(ctx *gin.Context) {
 	})
 }
 
+func isPrivateIP(ip net.IP) bool {
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()
+}
+
 func isPrivateOrLocalHost(host string) bool {
 	h := strings.TrimSpace(strings.ToLower(host))
 	if h == "" || h == "localhost" || strings.HasSuffix(h, ".localhost") || strings.HasSuffix(h, ".local") {
 		return true
 	}
 	if ip := net.ParseIP(h); ip != nil {
-		return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()
+		return isPrivateIP(ip)
+	}
+	ips, err := net.LookupIP(h)
+	if err != nil {
+		return true
+	}
+	for _, ip := range ips {
+		if isPrivateIP(ip) {
+			return true
+		}
 	}
 	return false
 }
@@ -1424,7 +1994,18 @@ func (c *Config) adminMediaProxy(ctx *gin.Context) {
 	req.Header.Set("User-Agent", ua)
 	req.Header.Set("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
 
-	client := &http.Client{Timeout: 8 * time.Second}
+	client := &http.Client{
+		Timeout: 8 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return fmt.Errorf("stopped after 5 redirects")
+			}
+			if isPrivateOrLocalHost(req.URL.Hostname()) {
+				return fmt.Errorf("redirect to private host blocked")
+			}
+			return nil
+		},
+	}
 	if c.httpClient != nil && c.httpClient.Transport != nil {
 		client.Transport = c.httpClient.Transport
 	}
@@ -1580,9 +2161,10 @@ func (c *Config) adminInspectStream(ctx *gin.Context) {
 	// Matroska (.mkv) is not supported natively by HTML5 <video> in browsers.
 	// Remuxing with -c:v copy -c:a aac produces a fragmented MP4 that all browsers play with 0% CPU!
 	isMKV := strings.HasSuffix(strings.ToLower(reqPath), ".mkv") || strings.HasSuffix(strings.ToLower(lookupID), ".mkv")
+	redactedPath := fmt.Sprintf("%s/%s/***/***/%s%s", base, streamType, origID, ext)
 	if (streamType == "movie" || streamType == "series") && isMKV {
 		if ffmpegPath, errLook := exec.LookPath("ffmpeg"); errLook == nil {
-			log.Printf("[iptv-proxy] Admin Inspector: remuxing MKV to MP4 container via ffmpeg: %s", reqPath)
+			log.Printf("[iptv-proxy] Admin Inspector: remuxing MKV to MP4 container via ffmpeg: %s", redactedPath)
 			ctx.Header("Content-Type", "video/mp4")
 			ctx.Header("Access-Control-Allow-Origin", "*")
 			ctx.Header("Cache-Control", "no-cache, no-store")
@@ -1614,7 +2196,7 @@ func (c *Config) adminInspectStream(ctx *gin.Context) {
 		ctx.AbortWithError(http.StatusInternalServerError, err)
 		return
 	}
-	log.Printf("[iptv-proxy] Admin Inspector: streaming %s (%s) -> %s", streamType, lookupID, reqPath)
+	log.Printf("[iptv-proxy] Admin Inspector: streaming %s (%s) -> %s", streamType, lookupID, redactedPath)
 	c.xtreamStream(ctx, parsedURL)
 }
 
