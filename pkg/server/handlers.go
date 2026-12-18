@@ -174,11 +174,12 @@ func (c *Config) stream(ctx *gin.Context, oriURL *url.URL) {
 		ctx.Status(resp.StatusCode)
 		bufPtr := streamBufferPool.Get().(*[]byte)
 		defer streamBufferPool.Put(bufPtr)
+		var copyErr error
 		ctx.Stream(func(w io.Writer) bool {
-			io.CopyBuffer(w, tee, *bufPtr)
+			_, copyErr = io.CopyBuffer(w, tee, *bufPtr)
 			return false
 		})
-		if cacheBuf.Len() > 0 && cacheBuf.Len() < 10*1024*1024 {
+		if copyErr == nil && cacheBuf.Len() > 0 && cacheBuf.Len() < 10*1024*1024 {
 			c.chunkCache.Set(chunkName, cacheBuf.Bytes(), resp.Header.Get("Content-Type"))
 		}
 		return
@@ -295,8 +296,10 @@ func (c *Config) forwardStreamRequest(ctx *gin.Context, client *http.Client, ori
 				if resp != nil && resp.Body != nil {
 					resp.Body.Close()
 				}
-				log.Printf("[iptv-proxy] Failover to %s successful! Auto-rotating active provider URL.", bURL)
-				c.RotateToURL(bURL)
+				log.Printf("[iptv-proxy] Failover to %s successful!", bURL)
+				if err != nil || (resp != nil && resp.StatusCode >= 500) {
+					c.RotateToURL(bURL)
+				}
 				return bResp, nil
 			}
 			if bResp != nil && bResp.Body != nil {

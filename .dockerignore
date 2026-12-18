@@ -1,0 +1,10 @@
+*.exe
+iptv-proxy
+.git/
+data/
+epg_cache/
+*.py
+*.log
+*.bak
+users.json
+epg_sources.json

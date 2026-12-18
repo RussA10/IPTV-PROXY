@@ -30,11 +30,13 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/gin-contrib/cors"
@@ -134,10 +136,10 @@ type Config struct {
 	vodMetadataTried      sync.Map
 	seriesCacheSaveMu     sync.Mutex
 
-	dataDir        string
-	adminAuthPath  string
-	statsCollector *StatsCollector
-	sysLogBuffer   *SystemLogBuffer
+	dataDir       string
+	adminAuthPath string
+	startedAt     time.Time
+	sysLogBuffer  *SystemLogBuffer
 
 	refreshing      map[string]bool
 	refreshingMutex sync.Mutex
@@ -175,6 +177,7 @@ func NewServer(cfgData *config.ProxyConfig) (*Config, error) {
 		endpointAntiColision: endpointAntiColision,
 		baseStreamURL:        baseURL,
 		refreshing:           make(map[string]bool),
+		startedAt:            time.Now(),
 	}
 	cfg.metadataCache = newResponseCache(cfgData.MetadataCacheTTL)
 	cfg.metadataInFlight = newInFlightGroup()
@@ -236,8 +239,6 @@ func NewServer(cfgData *config.ProxyConfig) (*Config, error) {
 		log.Printf("[iptv-proxy] Upstream VPN/SOCKS5 proxy active: %s://%s:%d", socks.Type, socks.Host, socks.Port)
 	}
 	cfg.httpClient = newUpstreamHTTPClient(cfg)
-	cfg.statsCollector = NewStatsCollector(cfg, filepath.Join(dataDir, "stats.json"))
-	cfg.statsCollector.Start()
 
 	provData := cfg.ProxyConfig.Provider.GetData()
 	cfg.ProxyConfig.XtreamBaseURL = provData.XtreamBaseURL
@@ -286,7 +287,13 @@ func (c *Config) ApplyProxySettings(socks config.UpstreamProxySettings) {
 		os.Unsetenv("HTTPS_PROXY")
 		log.Println("[iptv-proxy] Upstream VPN/SOCKS5 proxy disabled (direct connection)")
 	}
+	oldClient := c.httpClient
 	c.httpClient = newUpstreamHTTPClient(c)
+	if oldClient != nil {
+		if t, ok := oldClient.Transport.(*http.Transport); ok {
+			t.CloseIdleConnections()
+		}
+	}
 	provClientCacheLock.Lock()
 	provClientCache = make(map[string]*xtreamapi.Client)
 	provClientCacheLock.Unlock()
@@ -298,9 +305,24 @@ func (c *Config) Serve() error {
 		return err
 	}
 
+	var ginLogWriter io.Writer = os.Stdout
+	if c.sysLogBuffer != nil {
+		ginLogWriter = io.MultiWriter(os.Stdout, c.sysLogBuffer)
+	}
 	router := gin.New()
 	router.Use(gin.Recovery())
 	router.Use(gin.LoggerWithConfig(gin.LoggerConfig{
+		Output: ginLogWriter,
+		Formatter: func(param gin.LogFormatterParams) string {
+			return fmt.Sprintf("%s [GIN] %d | %10s | %15s | %-5s %s\n",
+				param.TimeStamp.Format("2006/01/02 15:04:05"),
+				param.StatusCode,
+				param.Latency.Round(time.Millisecond),
+				param.ClientIP,
+				param.Method,
+				param.Path,
+			)
+		},
 		SkipPaths: []string{
 			"/admin/api/logs",
 			"/admin/api/streams",
@@ -309,6 +331,8 @@ func (c *Config) Serve() error {
 			"/admin/api/users",
 			"/admin/api/admin-auth",
 			"/admin/api/version",
+			"/admin/api/v2/system/logs",
+			"/admin/api/v2/system/health",
 		},
 	}))
 	router.Use(cors.Default())
@@ -317,9 +341,38 @@ func (c *Config) Serve() error {
 	c.adminRoutes(group)
 
 	// Add a message to indicate the server is ready
-	log.Printf("[iptv-proxy] Server is ready and listening on :%d", c.HostConfig.Port)
+	addr := fmt.Sprintf(":%d", c.HostConfig.Port)
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           router,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
 
-	return router.Run(fmt.Sprintf(":%d", c.HostConfig.Port))
+	quit, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+
+	errCh := make(chan error, 1)
+	go func() {
+		log.Printf("[iptv-proxy] Server is ready and listening on %s", addr)
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			errCh <- err
+		}
+		close(errCh)
+	}()
+
+	select {
+	case err := <-errCh:
+		return err
+	case <-quit.Done():
+		log.Println("[iptv-proxy] Shutdown signal received, draining connections...")
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			log.Printf("[iptv-proxy] Graceful shutdown error: %v", err)
+		}
+		return nil
+	}
 }
 
 func (c *Config) playlistInitialization() error {
@@ -343,11 +396,15 @@ func (c *Config) marshallInto(into *os.File, xtream bool) error {
 
 // MarshallIntoForUser marshalls a Playlist into a file replacing stream URLs with user-specific credentials.
 func (c *Config) marshallIntoForUser(into *os.File, xtream bool, user, password string) error {
-	filteredTrack := make([]m3u.Track, 0, len(c.playlist.Tracks))
+	return c.marshallPlaylistIntoForUser(into, c.playlist, xtream, user, password)
+}
+
+func (c *Config) marshallPlaylistIntoForUser(into *os.File, playlist *m3u.Playlist, xtream bool, user, password string) error {
+	filteredTrack := make([]m3u.Track, 0, len(playlist.Tracks))
 
 	ret := 0
 	into.WriteString("#EXTM3U\n") // nolint: errcheck
-	for i, track := range c.playlist.Tracks {
+	for i, track := range playlist.Tracks {
 		var buffer bytes.Buffer
 
 		buffer.WriteString("#EXTINF:")                       // nolint: errcheck
@@ -371,7 +428,7 @@ func (c *Config) marshallIntoForUser(into *os.File, xtream bool, user, password 
 
 		filteredTrack = append(filteredTrack, track)
 	}
-	c.playlist.Tracks = filteredTrack
+	playlist.Tracks = filteredTrack
 
 	return into.Sync()
 }

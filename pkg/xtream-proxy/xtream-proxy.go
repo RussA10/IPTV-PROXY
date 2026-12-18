@@ -81,6 +81,8 @@ type Client struct {
 	vodCatCache        catCacheEntry
 	liveCatCacheMu     sync.RWMutex
 	liveCatCache       catCacheEntry
+	liveCatFetchMu     sync.Mutex
+	vodCatFetchMu      sync.Mutex
 	liveStreamsCacheMu sync.RWMutex
 	liveStreamsCache   liveStreamsCacheEntry
 	liveStreamsFetchMu sync.Mutex
@@ -229,6 +231,17 @@ func (c *Client) getCachedLiveCategories() ([]xtream.Category, error) {
 	}
 	c.liveCatCacheMu.RUnlock()
 
+	c.liveCatFetchMu.Lock()
+	defer c.liveCatFetchMu.Unlock()
+
+	c.liveCatCacheMu.RLock()
+	if len(c.liveCatCache.categories) > 0 && time.Now().Before(c.liveCatCache.expiresAt) {
+		cats := c.liveCatCache.categories
+		c.liveCatCacheMu.RUnlock()
+		return cats, nil
+	}
+	c.liveCatCacheMu.RUnlock()
+
 	var cats []xtream.Category
 	var err error
 	for attempt := 1; attempt <= 3; attempt++ {
@@ -251,6 +264,17 @@ func (c *Client) getCachedLiveCategories() ([]xtream.Category, error) {
 }
 
 func (c *Client) getCachedVodCategories() ([]xtream.Category, error) {
+	c.vodCatCacheMu.RLock()
+	if len(c.vodCatCache.categories) > 0 && time.Now().Before(c.vodCatCache.expiresAt) {
+		cats := c.vodCatCache.categories
+		c.vodCatCacheMu.RUnlock()
+		return cats, nil
+	}
+	c.vodCatCacheMu.RUnlock()
+
+	c.vodCatFetchMu.Lock()
+	defer c.vodCatFetchMu.Unlock()
+
 	c.vodCatCacheMu.RLock()
 	if len(c.vodCatCache.categories) > 0 && time.Now().Before(c.vodCatCache.expiresAt) {
 		cats := c.vodCatCache.categories
@@ -496,14 +520,8 @@ func (c *Client) Action(config *config.ProxyConfig, action string, q url.Values)
 				return
 			}
 
-			body, rerr := ioutil.ReadAll(resp.Body)
-			if rerr != nil {
-				log.Printf("[xtream-proxy] Error reading raw VOD info response: %v", rerr)
-				return
-			}
-
 			var generic interface{}
-			dec := json.NewDecoder(bytes.NewReader(body))
+			dec := json.NewDecoder(resp.Body)
 			dec.UseNumber()
 			if jerr := dec.Decode(&generic); jerr != nil {
 				log.Printf("[xtream-proxy] Error unmarshalling raw VOD info JSON: %v", jerr)

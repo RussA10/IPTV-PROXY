@@ -25,6 +25,38 @@ import (
 	"unicode"
 )
 
+var (
+	epgDirectHeadClient = &http.Client{
+		Timeout:   8 * time.Second,
+		Transport: &http.Transport{Proxy: nil, TLSHandshakeTimeout: 5 * time.Second, MaxIdleConnsPerHost: 16},
+	}
+	epgProxyHeadClient = &http.Client{
+		Timeout: 8 * time.Second,
+	}
+	epgDirectFetchClient = &http.Client{
+		Timeout: 5 * time.Minute,
+		Transport: &http.Transport{
+			Proxy:               nil,
+			TLSHandshakeTimeout: 15 * time.Second,
+			MaxIdleConnsPerHost: 16,
+		},
+	}
+	epgProxyFetchClient = &http.Client{
+		Timeout: 5 * time.Minute,
+	}
+	epgNoiseTokens = map[string]bool{
+		"FHD": true, "UHD": true, "4K": true, "8K": true, "2K": true, "HEVC": true, "H265": true, "H264": true,
+		"X264": true, "X265": true, "AVC": true, "HDR": true, "HDR10": true, "HLG": true,
+		"1080P": true, "720P": true, "60FPS": true, "50FPS": true, "30FPS": true, "25FPS": true,
+		"RAW": true, "HD": true, "SD": true, "HQ": true, "LQ": true, "LOW": true,
+		"BACKUP": true, "VIP": true, "MULTI": true, "SUB": true, "DUB": true, "FEED": true,
+		"LOCAL": true, "EAST": true, "WEST": true, "EST": true, "OUEST": true, "PLUS": false,
+		"CA": true, "QC": true, "FR": true, "US": true, "UK": true, "GB": true,
+		"CAN": true, "USA": true, "QUE": true, "EN": true, "ENG": true, "FRE": true, "SPA": true, "ESP": true, "LAT": true,
+		"CANAL": false,
+	}
+)
+
 // EPGProgram represents a single scheduled TV show/movie.
 type EPGProgram struct {
 	Title       string    `json:"title"`
@@ -664,15 +696,10 @@ func fetchEPGWebLastModified(urlStr string) string {
 		}
 		return "", false
 	}
-	directClient := &http.Client{
-		Timeout:   8 * time.Second,
-		Transport: &http.Transport{Proxy: nil, TLSHandshakeTimeout: 5 * time.Second},
-	}
-	if lm, ok := tryHead(directClient); ok {
+	if lm, ok := tryHead(epgDirectHeadClient); ok {
 		return lm
 	}
-	proxyClient := &http.Client{Timeout: 8 * time.Second}
-	if lm, ok := tryHead(proxyClient); ok {
+	if lm, ok := tryHead(epgProxyHeadClient); ok {
 		return lm
 	}
 	return ""
@@ -849,6 +876,7 @@ func (e *EPGEnricher) DeleteSource(id string) bool {
 
 	if found {
 		_ = os.Remove(e.cacheFilePath(id))
+		_ = os.Remove(e.cacheMetaPath(id))
 		go e.RefreshAll(false)
 	}
 	return found
@@ -1125,18 +1153,9 @@ func fetchEPGStreamConditional(urlStr string, meta epgCacheMeta) (io.ReadCloser,
 	}
 
 	// 1. Try Direct connection first (bypassing ALL_PROXY / Gluetun to prevent Cloudflare 503 VPN blocks)
-	directClient := &http.Client{
-		// XMLTV feeds can be large compressed files; allow enough time for both
-		// transfer and streaming decode on slower connections.
-		Timeout: 5 * time.Minute,
-		Transport: &http.Transport{
-			Proxy:               nil,
-			TLSHandshakeTimeout: 15 * time.Second,
-		},
-	}
 	if req1, err1 := http.NewRequest("GET", urlStr, nil); err1 == nil {
 		applyConditionalHeaders(req1)
-		if resp1, errResp1 := directClient.Do(req1); errResp1 == nil {
+		if resp1, errResp1 := epgDirectFetchClient.Do(req1); errResp1 == nil {
 			body, newMeta, notMod, ok, err := handleResponse(resp1)
 			if ok {
 				return body, newMeta, notMod, err
@@ -1145,13 +1164,12 @@ func fetchEPGStreamConditional(urlStr string, meta epgCacheMeta) (io.ReadCloser,
 	}
 
 	// 2. Fallback to default client (which routes through proxy if configured)
-	proxyClient := &http.Client{Timeout: 5 * time.Minute}
 	req2, err2 := http.NewRequest("GET", urlStr, nil)
 	if err2 != nil {
 		return nil, meta, false, err2
 	}
 	applyConditionalHeaders(req2)
-	resp2, errResp2 := proxyClient.Do(req2)
+	resp2, errResp2 := epgProxyFetchClient.Do(req2)
 	if errResp2 != nil {
 		return nil, meta, false, errResp2
 	}
@@ -1952,26 +1970,13 @@ func NormalizeEPGChannelKey(s string) string {
 		return r == ' ' || r == '\t' || r == '_' || r == '-' || r == '.' || r == '/' || r == '(' || r == ')' || r == '[' || r == ']' || r == '|' || r == ':'
 	})
 
-	// Noise words to drop ONLY when appearing as whole tokens
-	noiseTokens := map[string]bool{
-		"FHD": true, "UHD": true, "4K": true, "8K": true, "2K": true, "HEVC": true, "H265": true, "H264": true,
-		"X264": true, "X265": true, "AVC": true, "HDR": true, "HDR10": true, "HLG": true,
-		"1080P": true, "720P": true, "60FPS": true, "50FPS": true, "30FPS": true, "25FPS": true,
-		"RAW": true, "HD": true, "SD": true, "HQ": true, "LQ": true, "LOW": true,
-		"BACKUP": true, "VIP": true, "MULTI": true, "SUB": true, "DUB": true, "FEED": true,
-		"LOCAL": true, "EAST": true, "WEST": true, "EST": true, "OUEST": true, "PLUS": false,
-		"CA": true, "QC": true, "FR": true, "US": true, "UK": true, "GB": true,
-		"CAN": true, "USA": true, "QUE": true, "EN": true, "ENG": true, "FRE": true, "SPA": true, "ESP": true, "LAT": true,
-		"CANAL": false,
-	}
-
 	var filtered []string
 	for _, w := range words {
 		wClean := strings.TrimSpace(w)
 		if wClean == "" {
 			continue
 		}
-		if noiseTokens[wClean] {
+		if epgNoiseTokens[wClean] {
 			continue
 		}
 		filtered = append(filtered, wClean)

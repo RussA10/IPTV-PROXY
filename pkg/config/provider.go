@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -237,14 +236,11 @@ func (p *Provider) Load() {
 			}
 
 			if p.Data.XtreamBaseURL != "" || p.Data.SocksProxy.Host != "" || len(p.Data.Providers) > 0 {
-				d := p.Data
-				go func() {
-					if errSave := p.Save(d); errSave != nil {
-						log.Printf("[iptv-proxy] Warning: failed to auto-save initial provider.json: %v", errSave)
-					} else {
-						log.Printf("[iptv-proxy] Auto-saved initial provider and SOCKS5 settings to %s", p.Path)
-					}
-				}()
+				if errSave := p.saveUnlocked(); errSave != nil {
+					log.Printf("[iptv-proxy] Warning: failed to auto-save initial provider.json: %v", errSave)
+				} else {
+					log.Printf("[iptv-proxy] Auto-saved initial provider and SOCKS5 settings to %s", p.Path)
+				}
 			}
 		} else {
 			log.Printf("[iptv-proxy] error opening provider file at %s: %v", p.Path, err)
@@ -452,23 +448,23 @@ func (p *Provider) Save(data ProviderData) error {
 	}
 
 	p.Data = data
+	if err := p.saveUnlocked(); err != nil {
+		return err
+	}
+	log.Printf("[iptv-proxy] Saved provider settings to %s successfully (%d providers)", p.Path, len(p.Data.Providers))
+	return nil
+}
 
+func (p *Provider) saveUnlocked() error {
 	bytes, err := json.MarshalIndent(p.Data, "", "  ")
 	if err != nil {
 		return err
 	}
-
-	dir := filepath.Dir(p.Path)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		log.Printf("[iptv-proxy] error creating directory %s for provider: %v", dir, err)
-	}
-
-	err = ioutil.WriteFile(p.Path, bytes, 0644)
+	err = WriteFileAtomic(p.Path, bytes, 0600)
 	if err != nil {
 		log.Printf("[iptv-proxy] error writing provider file at %s: %v", p.Path, err)
 		return err
 	}
-	log.Printf("[iptv-proxy] Saved provider settings to %s successfully (%d providers)", p.Path, len(p.Data.Providers))
 	return nil
 }
 
@@ -636,11 +632,7 @@ func (p *Provider) SetActiveURLForProvider(providerID string, newURL string) err
 		p.Data.BackupURLs = newBackups
 	}
 
-	bytes, err := json.MarshalIndent(p.Data, "", "  ")
-	if err != nil {
-		return err
-	}
-	return ioutil.WriteFile(p.Path, bytes, 0644)
+	return p.saveUnlocked()
 }
 
 // RotateToNext rotates the active URL to the next available backup in the pool.
@@ -675,10 +667,9 @@ func (p *Provider) GetSocksProxy() UpstreamProxySettings {
 // SetSocksProxy updates the upstream VPN / SOCKS5 proxy settings and saves to disk.
 func (p *Provider) SetSocksProxy(s UpstreamProxySettings) error {
 	p.Lock()
+	defer p.Unlock()
 	p.Data.SocksProxy = s
-	data := p.Data
-	p.Unlock()
-	return p.Save(data)
+	return p.saveUnlocked()
 }
 
 // IsStreamRelayEnabled returns true if shared stream relay multiplexing is enabled.
@@ -695,10 +686,9 @@ func (p *Provider) IsStreamRelayEnabled() bool {
 // SetStreamRelayEnabled updates the stream relay multiplexing setting and saves to disk.
 func (p *Provider) SetStreamRelayEnabled(enabled bool) error {
 	p.Lock()
+	defer p.Unlock()
 	p.Data.StreamRelayEnabled = &enabled
-	data := p.Data
-	p.Unlock()
-	return p.Save(data)
+	return p.saveUnlocked()
 }
 
 // IsPassOriginalUserAgent returns true if original client User-Agent should be passed to upstream.
@@ -714,9 +704,8 @@ func (p *Provider) IsPassOriginalUserAgent() bool {
 // SetPassOriginalUserAgent updates the original User-Agent pass-through setting and saves to disk.
 func (p *Provider) SetPassOriginalUserAgent(enabled bool) error {
 	p.Lock()
+	defer p.Unlock()
 	p.Data.PassOriginalUserAgent = &enabled
-	data := p.Data
-	p.Unlock()
-	return p.Save(data)
+	return p.saveUnlocked()
 }
 
