@@ -31,7 +31,8 @@ var (
 		Transport: &http.Transport{Proxy: nil, TLSHandshakeTimeout: 5 * time.Second, MaxIdleConnsPerHost: 16},
 	}
 	epgProxyHeadClient = &http.Client{
-		Timeout: 8 * time.Second,
+		Timeout:   8 * time.Second,
+		Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, TLSHandshakeTimeout: 5 * time.Second, MaxIdleConnsPerHost: 16},
 	}
 	epgDirectFetchClient = &http.Client{
 		Timeout: 5 * time.Minute,
@@ -43,6 +44,11 @@ var (
 	}
 	epgProxyFetchClient = &http.Client{
 		Timeout: 5 * time.Minute,
+		Transport: &http.Transport{
+			Proxy:               http.ProxyFromEnvironment,
+			TLSHandshakeTimeout: 15 * time.Second,
+			MaxIdleConnsPerHost: 16,
+		},
 	}
 	epgNoiseTokens = map[string]bool{
 		"FHD": true, "UHD": true, "4K": true, "8K": true, "2K": true, "HEVC": true, "H265": true, "H264": true,
@@ -3101,10 +3107,15 @@ func (e *EPGEnricher) EnrichXMLTV(rawXML []byte, liveChannels []StreamRoutingTar
 			}
 			emittedChannels[cid] = true
 
-			buf.WriteString(fmt.Sprintf(`  <channel id="%s">`+"\n", xmlEscape(cid)))
-			buf.WriteString(fmt.Sprintf(`    <display-name>%s</display-name>`+"\n", xmlEscape(target.Name)))
+			buf.WriteString(`  <channel id="`)
+			writeXMLEscaped(&buf, cid)
+			buf.WriteString(`">` + "\n" + `    <display-name>`)
+			writeXMLEscaped(&buf, target.Name)
+			buf.WriteString(`</display-name>` + "\n")
 			if resolvedEPG != "" && resolvedEPG != target.Name {
-				buf.WriteString(fmt.Sprintf(`    <display-name>%s</display-name>`+"\n", xmlEscape(resolvedEPG)))
+				buf.WriteString(`    <display-name>`)
+				writeXMLEscaped(&buf, resolvedEPG)
+				buf.WriteString(`</display-name>` + "\n")
 			}
 			buf.WriteString(`  </channel>` + "\n")
 
@@ -3114,42 +3125,64 @@ func (e *EPGEnricher) EnrichXMLTV(rawXML []byte, liveChannels []StreamRoutingTar
 		}
 	}
 
-	// 2. Also emit external XMLTV channels that might not have been matched to a proxy channel
+	// 2. Also emit external XMLTV channels that have programmes (skip empty unmapped channels when live catalog is loaded)
+	hasLiveCatalog := len(liveChannels) > 0
 	for cid, ch := range e.channels {
 		if emittedChannels[cid] {
 			continue
 		}
-		emittedChannels[cid] = true
-		buf.WriteString(fmt.Sprintf(`  <channel id="%s">`+"\n", xmlEscape(cid)))
-		for _, dn := range ch.DisplayNames {
-			buf.WriteString(fmt.Sprintf(`    <display-name>%s</display-name>`+"\n", xmlEscape(dn)))
-		}
-		if ch.Icon != "" {
-			buf.WriteString(fmt.Sprintf(`    <icon src="%s" />`+"\n", xmlEscape(ch.Icon)))
-		}
-		buf.WriteString(`  </channel>` + "\n")
-
+		var extProgs []EPGProgram
 		if progs, ok := e.programsMap[cid]; ok && len(progs) > 0 {
-			channelsToPrograms[cid] = progs
+			extProgs = progs
 		} else {
 			for _, groupPrograms := range e.categoryPrograms {
 				if progs, ok := groupPrograms[cid]; ok && len(progs) > 0 {
-					channelsToPrograms[cid] = progs
+					extProgs = progs
 					break
 				}
 			}
 		}
+		if hasLiveCatalog && len(extProgs) == 0 {
+			continue
+		}
+		emittedChannels[cid] = true
+		buf.WriteString(`  <channel id="`)
+		writeXMLEscaped(&buf, cid)
+		buf.WriteString(`">` + "\n")
+		for _, dn := range ch.DisplayNames {
+			buf.WriteString(`    <display-name>`)
+			writeXMLEscaped(&buf, dn)
+			buf.WriteString(`</display-name>` + "\n")
+		}
+		if ch.Icon != "" {
+			buf.WriteString(`    <icon src="`)
+			writeXMLEscaped(&buf, ch.Icon)
+			buf.WriteString(`" />` + "\n")
+		}
+		buf.WriteString(`  </channel>` + "\n")
+
+		if len(extProgs) > 0 {
+			channelsToPrograms[cid] = extProgs
+		}
 	}
 
 	// 3. Emit <programme> elements for all channels
+	var timeBuf [24]byte
 	for cid, progs := range channelsToPrograms {
 		for _, p := range progs {
-			startStr := p.Start.UTC().Format("20060102150405 +0000")
-			stopStr := p.End.UTC().Format("20060102150405 +0000")
-			buf.WriteString(fmt.Sprintf(`  <programme start="%s" stop="%s" channel="%s">`+"\n", startStr, stopStr, xmlEscape(cid)))
-			buf.WriteString(fmt.Sprintf(`    <title lang="fr">%s</title>`+"\n", xmlEscape(p.Title)))
+			buf.WriteString(`  <programme start="`)
+			buf.Write(p.Start.UTC().AppendFormat(timeBuf[:0], "20060102150405 +0000"))
+			buf.WriteString(`" stop="`)
+			buf.Write(p.End.UTC().AppendFormat(timeBuf[:0], "20060102150405 +0000"))
+			buf.WriteString(`" channel="`)
+			writeXMLEscaped(&buf, cid)
+			buf.WriteString(`">` + "\n" + `    <title lang="fr">`)
+			writeXMLEscaped(&buf, p.Title)
+			buf.WriteString(`</title>` + "\n")
 			if p.Description != "" {
-				buf.WriteString(fmt.Sprintf(`    <desc lang="fr">%s</desc>`+"\n", xmlEscape(p.Description)))
+				buf.WriteString(`    <desc lang="fr">`)
+				writeXMLEscaped(&buf, p.Description)
+				buf.WriteString(`</desc>` + "\n")
 			}
 			buf.WriteString(`  </programme>` + "\n")
 		}
@@ -3159,10 +3192,11 @@ func (e *EPGEnricher) EnrichXMLTV(rawXML []byte, liveChannels []StreamRoutingTar
 	return buf.Bytes()
 }
 
-func xmlEscape(s string) string {
-	var b bytes.Buffer
-	_ = xml.EscapeText(&b, []byte(s))
-	return b.String()
+func writeXMLEscaped(buf *bytes.Buffer, s string) {
+	if s == "" {
+		return
+	}
+	_ = xml.EscapeText(buf, []byte(s))
 }
 
 func resolveIDInIndexes(

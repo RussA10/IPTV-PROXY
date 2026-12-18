@@ -194,9 +194,10 @@ func (s *UserSlots) GetActiveSlots() []UserSlot {
 // UserManager manages persistent users and runtime connection slots.
 type UserManager struct {
 	sync.RWMutex
-	Path  string
-	Users []UserItem
-	slots map[string]*UserSlots // keyed by username
+	Path           string
+	Users          []UserItem
+	slots          map[string]*UserSlots // keyed by username
+	persistPending atomic.Bool
 }
 
 // NewUserManager initializes the user manager and loads users from disk.
@@ -333,22 +334,31 @@ func (m *UserManager) Authenticate(username, password string) (*UserItem, bool) 
 }
 
 // RecordLogin stores the time of the latest successful player authentication.
-// The in-memory value is always refreshed; disk writes are throttled.
+// The in-memory value is always refreshed; disk writes are throttled and asynchronous.
 func (m *UserManager) RecordLogin(username string) {
 	m.Lock()
-	defer m.Unlock()
 	now := time.Now()
+	persist := false
 	for i := range m.Users {
 		if m.Users[i].Username != username {
 			continue
 		}
-		persist := now.Sub(m.Users[i].LastLogin) >= lastLoginPersistInterval
+		persist = now.Sub(m.Users[i].LastLogin) >= lastLoginPersistInterval
 		m.Users[i].LastLogin = now
-		if persist {
-			m.saveUnlocked() // nolint: errcheck
-		}
+		break
+	}
+	if !persist || !m.persistPending.CompareAndSwap(false, true) {
+		m.Unlock()
 		return
 	}
+	m.Unlock()
+
+	go func() {
+		defer m.persistPending.Store(false)
+		m.Lock()
+		defer m.Unlock()
+		_ = m.saveUnlocked()
+	}()
 }
 
 // GetUserByUsername finds a user by username.
