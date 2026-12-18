@@ -134,8 +134,10 @@ type Config struct {
 	vodMetadataTried      sync.Map
 	seriesCacheSaveMu     sync.Mutex
 
-	dataDir       string
-	adminAuthPath string
+	dataDir        string
+	adminAuthPath  string
+	statsCollector *StatsCollector
+	sysLogBuffer   *SystemLogBuffer
 
 	refreshing      map[string]bool
 	refreshingMutex sync.Mutex
@@ -201,6 +203,8 @@ func NewServer(cfgData *config.ProxyConfig) (*Config, error) {
 	adminAuthPath := filepath.Join(dataDir, "admin.json")
 	cfg.dataDir = dataDir
 	cfg.adminAuthPath = adminAuthPath
+	cfg.sysLogBuffer = NewSystemLogBuffer()
+	cfg.ProxyConfig.Settings = config.NewSettingsManager(filepath.Join(dataDir, "settings.json"))
 	cfg.loadSeriesMetadataCache()
 	log.Printf("[iptv-proxy] Storage directory configured: %s (filters: %s, provider: %s, users: %s, admin: %s)", dataDir, filtersPath, providerPath, usersPath, adminAuthPath)
 	cfg.ProxyConfig.Filters = config.NewFilters(filtersPath)
@@ -232,6 +236,8 @@ func NewServer(cfgData *config.ProxyConfig) (*Config, error) {
 		log.Printf("[iptv-proxy] Upstream VPN/SOCKS5 proxy active: %s://%s:%d", socks.Type, socks.Host, socks.Port)
 	}
 	cfg.httpClient = newUpstreamHTTPClient(cfg)
+	cfg.statsCollector = NewStatsCollector(cfg, filepath.Join(dataDir, "stats.json"))
+	cfg.statsCollector.Start()
 
 	provData := cfg.ProxyConfig.Provider.GetData()
 	cfg.ProxyConfig.XtreamBaseURL = provData.XtreamBaseURL

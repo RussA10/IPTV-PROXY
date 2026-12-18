@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 const customMusicBaseID = 99000001
@@ -37,11 +38,26 @@ func CleanCustomMusicChannelName(name string) string {
 }
 
 type CustomMusicChannel struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	URL   string `json:"url"`
-	Logo  string `json:"logo,omitempty"`
-	EPGID string `json:"epg_id,omitempty"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	URL         string `json:"url"`
+	Logo        string `json:"logo,omitempty"`
+	EPGID       string `json:"epg_id,omitempty"`
+	Category    string `json:"category,omitempty"`
+	ImportID    string `json:"import_id,omitempty"`
+	Status      string `json:"status,omitempty"` // "online" | "offline" | ""
+	LastChecked string `json:"last_checked,omitempty"`
+}
+
+// CustomImportBatch tracks a single M3U/M3U8 import into a custom section.
+type CustomImportBatch struct {
+	ID           string `json:"id"`
+	Section      string `json:"section"`
+	Filename     string `json:"filename"`
+	ImportedAt   string `json:"imported_at"`
+	TotalCount   int    `json:"total_count"`
+	OnlineCount  int    `json:"online_count"`
+	OfflineCount int    `json:"offline_count"`
 }
 
 type FilterData struct {
@@ -50,6 +66,7 @@ type FilterData struct {
 	AllowedSeriesCategories []string             `json:"allowed_series_categories"`
 	ExcludedMusicChannels   []string             `json:"excluded_music_channels,omitempty"`
 	CustomMusicChannels     []CustomMusicChannel `json:"custom_music_channels,omitempty"`
+	CustomImportBatches     []CustomImportBatch  `json:"custom_import_batches,omitempty"`
 }
 
 type Filters struct {
@@ -122,6 +139,9 @@ func (f *Filters) Save(data FilterData) error {
 	}
 	if data.CustomMusicChannels == nil && len(f.Data.CustomMusicChannels) > 0 {
 		data.CustomMusicChannels = append([]CustomMusicChannel(nil), f.Data.CustomMusicChannels...)
+	}
+	if data.CustomImportBatches == nil && len(f.Data.CustomImportBatches) > 0 {
+		data.CustomImportBatches = append([]CustomImportBatch(nil), f.Data.CustomImportBatches...)
 	}
 	f.Data = data
 
@@ -208,14 +228,37 @@ func (f *Filters) GetCustomMusicChannelByID(streamID string) (CustomMusicChannel
 }
 
 func (f *Filters) AddCustomMusicChannels(channels []CustomMusicChannel) (int, int, error) {
+	_, added, total, err := f.AddCustomChannelsToSection(channels, "MUSIC | INTERNET", "playlist.m3u")
+	return added, total, err
+}
+
+// AddCustomChannelsToSection imports channels into a specific custom section and records an import batch.
+func (f *Filters) AddCustomChannelsToSection(channels []CustomMusicChannel, section, filename string) (CustomImportBatch, int, int, error) {
 	f.Lock()
 	defer f.Unlock()
 
+	section = strings.TrimSpace(section)
+	if section == "" {
+		section = "MUSIC | INTERNET"
+	}
+	filename = strings.TrimSpace(filename)
+	if filename == "" {
+		filename = "playlist.m3u"
+	}
+
+	batchID := fmt.Sprintf("imp_%d", time.Now().UnixNano())
 	existingURLs := make(map[string]bool, len(f.Data.CustomMusicChannels))
 	nextID := customMusicBaseID
 	for _, ch := range f.Data.CustomMusicChannels {
 		if u := strings.TrimSpace(ch.URL); u != "" {
-			existingURLs[u] = true
+			// Deduplicate within the same section
+			chSec := strings.TrimSpace(ch.Category)
+			if chSec == "" {
+				chSec = "MUSIC | INTERNET"
+			}
+			if strings.EqualFold(chSec, section) {
+				existingURLs[u] = true
+			}
 		}
 		if n, err := strconv.Atoi(strings.TrimSpace(ch.ID)); err == nil && n >= nextID {
 			nextID = n + 1
@@ -230,9 +273,11 @@ func (f *Filters) AddCustomMusicChannels(channels []CustomMusicChannel) (int, in
 		}
 		ch.Name = CleanCustomMusicChannelName(ch.Name)
 		if ch.Name == "" {
-			ch.Name = fmt.Sprintf("Music Stream %d", nextID-customMusicBaseID+1)
+			ch.Name = fmt.Sprintf("Custom Stream %d", nextID-customMusicBaseID+1)
 		}
 		ch.ID = strconv.Itoa(nextID)
+		ch.Category = section
+		ch.ImportID = batchID
 		nextID++
 		existingURLs[ch.URL] = true
 		f.Data.CustomMusicChannels = append(f.Data.CustomMusicChannels, ch)
@@ -240,12 +285,196 @@ func (f *Filters) AddCustomMusicChannels(channels []CustomMusicChannel) (int, in
 	}
 
 	if added == 0 {
-		return 0, len(f.Data.CustomMusicChannels), nil
+		return CustomImportBatch{}, 0, len(f.Data.CustomMusicChannels), nil
 	}
+
+	batch := CustomImportBatch{
+		ID:         batchID,
+		Section:    section,
+		Filename:   filename,
+		ImportedAt: time.Now().UTC().Format(time.RFC3339),
+		TotalCount: added,
+	}
+	f.Data.CustomImportBatches = append([]CustomImportBatch{batch}, f.Data.CustomImportBatches...)
+
 	if err := f.saveUnlocked(); err != nil {
-		return 0, len(f.Data.CustomMusicChannels), err
+		return CustomImportBatch{}, 0, len(f.Data.CustomMusicChannels), err
 	}
-	return added, len(f.Data.CustomMusicChannels), nil
+	return batch, added, len(f.Data.CustomMusicChannels), nil
+}
+
+// GetCustomSections returns distinct custom section names in order.
+func (f *Filters) GetCustomSections() []string {
+	f.RLock()
+	defer f.RUnlock()
+	seen := make(map[string]bool)
+	var sections []string
+	for _, ch := range f.Data.CustomMusicChannels {
+		sec := strings.TrimSpace(ch.Category)
+		if sec == "" {
+			sec = "MUSIC | INTERNET"
+		}
+		if !seen[sec] {
+			seen[sec] = true
+			sections = append(sections, sec)
+		}
+	}
+	return sections
+}
+
+// GetCustomOverview returns synthesized + recorded import batches with live channel counts.
+func (f *Filters) GetCustomOverview() ([]string, []CustomImportBatch, []CustomMusicChannel) {
+	f.RLock()
+	defer f.RUnlock()
+
+	channels := make([]CustomMusicChannel, len(f.Data.CustomMusicChannels))
+	seenSec := make(map[string]bool)
+	var sections []string
+	batchStats := make(map[string]*CustomImportBatch)
+
+	for i, ch := range f.Data.CustomMusicChannels {
+		if strings.TrimSpace(ch.Category) == "" {
+			ch.Category = "MUSIC | INTERNET"
+		}
+		channels[i] = ch
+		if !seenSec[ch.Category] {
+			seenSec[ch.Category] = true
+			sections = append(sections, ch.Category)
+		}
+	}
+
+	// Build batches from stored batches + synthesize legacy batch if needed
+	batchesOut := make([]CustomImportBatch, 0, len(f.Data.CustomImportBatches)+1)
+	for _, b := range f.Data.CustomImportBatches {
+		cp := b
+		cp.TotalCount = 0
+		cp.OnlineCount = 0
+		cp.OfflineCount = 0
+		batchesOut = append(batchesOut, cp)
+		batchStats[cp.ID] = &batchesOut[len(batchesOut)-1]
+	}
+
+	var legacyBatch *CustomImportBatch
+	for _, ch := range channels {
+		b, ok := batchStats[ch.ImportID]
+		if !ok {
+			if legacyBatch == nil {
+				legacyDate := time.Date(2026, 12, 15, 20, 30, 0, 0, time.Local).UTC().Format(time.RFC3339)
+				legacyBatch = &CustomImportBatch{
+					ID:         "legacy-" + ch.Category,
+					Section:    ch.Category,
+					Filename:   "Initial Import",
+					ImportedAt: legacyDate,
+				}
+			}
+			b = legacyBatch
+		}
+		b.TotalCount++
+		switch ch.Status {
+		case "online":
+			b.OnlineCount++
+		case "offline":
+			b.OfflineCount++
+		}
+	}
+	if legacyBatch != nil && legacyBatch.TotalCount > 0 {
+		batchesOut = append(batchesOut, *legacyBatch)
+	}
+
+	// Filter out empty batches
+	nonEmpty := make([]CustomImportBatch, 0, len(batchesOut))
+	for _, b := range batchesOut {
+		if b.TotalCount > 0 {
+			nonEmpty = append(nonEmpty, b)
+		}
+	}
+	return sections, nonEmpty, channels
+}
+
+// DeleteCustomSection removes all channels and import batches belonging to a section.
+func (f *Filters) DeleteCustomSection(section string) (int, error) {
+	section = strings.TrimSpace(section)
+	if section == "" {
+		return 0, nil
+	}
+	f.Lock()
+	defer f.Unlock()
+
+	removed := 0
+	kept := make([]CustomMusicChannel, 0, len(f.Data.CustomMusicChannels))
+	for _, ch := range f.Data.CustomMusicChannels {
+		sec := strings.TrimSpace(ch.Category)
+		if sec == "" {
+			sec = "MUSIC | INTERNET"
+		}
+		if strings.EqualFold(sec, section) {
+			removed++
+			continue
+		}
+		kept = append(kept, ch)
+	}
+	keptBatches := make([]CustomImportBatch, 0, len(f.Data.CustomImportBatches))
+	for _, b := range f.Data.CustomImportBatches {
+		if !strings.EqualFold(strings.TrimSpace(b.Section), section) {
+			keptBatches = append(keptBatches, b)
+		}
+	}
+	f.Data.CustomMusicChannels = kept
+	f.Data.CustomImportBatches = keptBatches
+	return removed, f.saveUnlocked()
+}
+
+// DeleteCustomBatch removes all channels and the batch record for a specific import ID.
+func (f *Filters) DeleteCustomBatch(batchID string) (int, error) {
+	batchID = strings.TrimSpace(batchID)
+	if batchID == "" {
+		return 0, nil
+	}
+	if strings.HasPrefix(batchID, "legacy-") {
+		return f.DeleteCustomSection(strings.TrimPrefix(batchID, "legacy-"))
+	}
+	f.Lock()
+	defer f.Unlock()
+
+	removed := 0
+	kept := make([]CustomMusicChannel, 0, len(f.Data.CustomMusicChannels))
+	for _, ch := range f.Data.CustomMusicChannels {
+		if ch.ImportID == batchID {
+			removed++
+			continue
+		}
+		kept = append(kept, ch)
+	}
+	keptBatches := make([]CustomImportBatch, 0, len(f.Data.CustomImportBatches))
+	for _, b := range f.Data.CustomImportBatches {
+		if b.ID != batchID {
+			keptBatches = append(keptBatches, b)
+		}
+	}
+	f.Data.CustomMusicChannels = kept
+	f.Data.CustomImportBatches = keptBatches
+	return removed, f.saveUnlocked()
+}
+
+// UpdateCustomChannelStatuses updates online/offline status for checked channel IDs.
+func (f *Filters) UpdateCustomChannelStatuses(statuses map[string]string, checkedAt string) error {
+	if len(statuses) == 0 {
+		return nil
+	}
+	f.Lock()
+	defer f.Unlock()
+	changed := false
+	for i := range f.Data.CustomMusicChannels {
+		if st, ok := statuses[f.Data.CustomMusicChannels[i].ID]; ok {
+			f.Data.CustomMusicChannels[i].Status = st
+			f.Data.CustomMusicChannels[i].LastChecked = checkedAt
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return f.saveUnlocked()
 }
 
 func (f *Filters) RemoveCustomMusicChannel(streamID string) (bool, error) {
@@ -279,6 +508,7 @@ func (f *Filters) ClearCustomMusicChannels() error {
 		return nil
 	}
 	f.Data.CustomMusicChannels = nil
+	f.Data.CustomImportBatches = nil
 	return f.saveUnlocked()
 }
 

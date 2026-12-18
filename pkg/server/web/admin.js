@@ -37,6 +37,9 @@
         'folder': '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
         'layout-grid': '<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>',
         'calendar': '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
+        'bar-chart-2': '<line x1="18" x2="18" y1="20" y2="10"/><line x1="12" x2="12" y1="20" y2="4"/><line x1="6" x2="6" y1="20" y2="14"/>',
+        'settings': '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+        'bell': '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
         'link': '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
         'terminal': '<polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/>',
         'server': '<rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/>',
@@ -208,7 +211,7 @@
         document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
 
         const targetTabBtn = document.getElementById(`tab-${type}`);
-        const targetContent = document.getElementById(`${type}Tab`);
+        const targetContent = document.getElementById(type === 'epg' ? 'liveTab' : `${type}Tab`);
         if (targetTabBtn) {
             targetTabBtn.classList.add('active');
             if (targetTabBtn.scrollIntoView) {
@@ -218,7 +221,7 @@
         if (targetContent) targetContent.classList.add('active');
 
         const saveFiltersBtn = document.getElementById('saveFiltersBtn');
-        if (type === 'provider' || type === 'users' || type === 'streams' || type === 'vpn' || type === 'logs') {
+        if (type === 'provider' || type === 'users' || type === 'streams' || type === 'vpn' || type === 'logs' || type === 'statistics' || type === 'settings' || type === 'epg') {
             saveFiltersBtn.style.display = 'none';
         } else {
             saveFiltersBtn.style.display = 'inline-flex';
@@ -240,6 +243,23 @@
         } else if (type === 'logs') {
             fetchLogs();
             startLogsAutoRefresh();
+        } else if (type === 'statistics') {
+            stopLogsAutoRefresh();
+            if (typeof loadStatistics === 'function') loadStatistics();
+        } else if (type === 'settings') {
+            stopLogsAutoRefresh();
+            if (typeof loadV2Settings === 'function') loadV2Settings();
+        } else if (type === 'epg') {
+            if (!state.epgSourcesLoaded) {
+                state.epgSourcesLoaded = true;
+                loadEPGSources();
+            }
+            renderEPGProviderTVGuide();
+            if (!state.epgMatchReviewLoaded) loadEPGMatchReview();
+            ['liveSubBtn-categories', 'liveSubBtn-music'].forEach(id => { const b = el(id); if (b) b.style.display = 'none'; });
+            ['liveSubBtn-epg-sources', 'liveSubBtn-epg-guide'].forEach(id => { const b = el(id); if (b) b.style.display = ''; });
+            if (typeof switchLiveSubTab === 'function') switchLiveSubTab('epg-sources');
+            stopLogsAutoRefresh();
         } else if (type === 'live') {
             if (!state.epgSourcesLoaded) {
                 state.epgSourcesLoaded = true;
@@ -251,6 +271,9 @@
             }
             renderEPGProviderTVGuide();
             if (!state.epgMatchReviewLoaded) loadEPGMatchReview();
+            ['liveSubBtn-categories', 'liveSubBtn-music'].forEach(id => { const b = el(id); if (b) b.style.display = ''; });
+            ['liveSubBtn-epg-sources', 'liveSubBtn-epg-guide'].forEach(id => { const b = el(id); if (b) b.style.display = 'none'; });
+            if (typeof switchLiveSubTab === 'function') switchLiveSubTab('categories');
             stopLogsAutoRefresh();
         } else {
             stopLogsAutoRefresh();
@@ -4149,6 +4172,8 @@ ${origin}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeUR
         const tbody = el('epgSourcesTableBody');
         if (!tbody) return;
         const sources = state.epgSources || [];
+        const epgBadge = el('epgBadge');
+        if (epgBadge) epgBadge.textContent = String(sources.length);
 
         if (sources.length === 0) {
             tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; color:var(--text-secondary); padding:16px;">No external EPG sources configured. Click a 1-click preset above or add a custom XMLTV URL.</td></tr>`;
