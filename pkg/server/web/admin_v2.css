@@ -87,8 +87,10 @@
 }
 
 .v2-kpi-card {
+    --outer-r: var(--radius-lg);
+    --pad: var(--space-3);
     background: var(--bg-surface);
-    border-radius: var(--radius-lg);
+    border-radius: var(--outer-r);
     padding: var(--space-5);
     box-shadow: var(--shadow-raised-sm);
     border: 1px solid var(--border-subtle);
@@ -114,7 +116,7 @@
 .v2-kpi-icon {
     width: 32px;
     height: 32px;
-    border-radius: var(--radius-sm);
+    border-radius: max(6px, calc(var(--outer-r, var(--radius-lg)) - var(--pad, var(--space-3))));
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -302,9 +304,11 @@
 }
 
 .v2-settings-sidebar {
+    --outer-r: var(--radius-lg);
+    --pad: var(--space-2);
     background: var(--bg-surface);
-    border-radius: var(--radius-lg);
-    padding: var(--space-3);
+    border-radius: var(--outer-r);
+    padding: var(--pad);
     box-shadow: var(--shadow-raised-sm);
     border: 1px solid var(--border-subtle);
     display: flex;
@@ -321,7 +325,7 @@
     width: 100%;
     padding: 11px 14px;
     border: none;
-    border-radius: var(--radius-sm);
+    border-radius: max(6px, calc(var(--outer-r) - var(--pad)));
     background: transparent;
     color: var(--text-secondary);
     font-family: var(--font-family);
@@ -384,7 +388,7 @@
 .v2-sys-card {
     background: var(--bg-inset);
     border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
+    border-radius: max(6px, calc(var(--outer-r, var(--radius-lg)) - var(--pad, var(--space-3))));
     padding: var(--space-3);
     display: flex;
     flex-direction: column;
@@ -400,7 +404,7 @@
     background: var(--terminal-bg);
     color: var(--terminal-text);
     border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
+    border-radius: max(6px, calc(var(--outer-r, var(--radius-lg)) - var(--pad, var(--space-3))));
     padding: var(--space-3);
     height: 680px;
     min-height: 480px;

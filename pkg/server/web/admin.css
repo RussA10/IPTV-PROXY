@@ -16,7 +16,7 @@
             --space-10: 40px;
             --space-12: 48px;
 
-            /* Radius Scale */
+            /* Radius Scale & Concentric Helpers */
             --radius-xs: 6px;
             --radius-sm: 10px;
             --radius-md: 14px;
@@ -24,6 +24,9 @@
             --radius-xl: 22px;
             --radius-2xl: 26px;
             --radius-pill: 9999px;
+            --outer-r: var(--radius-xl);
+            --pad: var(--space-3);
+            --inner-r: max(6px, calc(var(--outer-r) - var(--pad)));
 
             /* Transitions */
             --transition-fast: 150ms cubic-bezier(0.4, 0, 0.2, 1);
@@ -428,8 +431,10 @@
            4. NAVIGATION BAR & TABS
            ========================================================= */
         .nav-bar {
+            --outer-r: var(--radius-xl);
+            --pad: var(--space-3);
             background: var(--bg-surface);
-            border-radius: var(--radius-xl);
+            border-radius: var(--outer-r);
             box-shadow: var(--shadow-raised);
             border: 1px solid var(--border-subtle);
             padding: var(--space-2);
@@ -446,14 +451,14 @@
             overflow-x: auto;
             scrollbar-width: thin;
             -webkit-overflow-scrolling: touch;
-            padding: 10px;
+            padding: 6px;
         }
 
         .tab {
             padding: 5px 12px;
             background: transparent;
             border: 1px solid transparent;
-            border-radius: var(--radius-md);
+            border-radius: max(6px, calc(var(--outer-r) - var(--pad)));
             color: var(--text-secondary);
             cursor: pointer;
             font-family: var(--font-family);
@@ -578,9 +583,11 @@
            5. SURFACES, CARDS & TAB PANELS
            ========================================================= */
         .tab-content {
+            --outer-r: var(--radius-2xl);
+            --pad: var(--space-3);
             display: none;
             background: var(--bg-surface);
-            border-radius: var(--radius-xl);
+            border-radius: var(--outer-r);
             padding: var(--space-6);
             border: 1px solid var(--border-subtle);
             box-shadow: var(--shadow-raised);
@@ -625,9 +632,11 @@
         }
 
         .neu-card, .pool-card {
+            --outer-r: var(--radius-lg);
+            --pad: var(--space-3);
             background: var(--bg-elevated);
             border: 1px solid var(--border-subtle);
-            border-radius: var(--radius-lg);
+            border-radius: var(--outer-r);
             box-shadow: var(--shadow-raised-sm);
             padding: var(--space-5);
             margin-top: var(--space-5);
@@ -652,10 +661,12 @@
         }
 
         .neu-inset-box {
+            --outer-r: var(--radius-md);
+            --pad: var(--space-2);
             background: var(--bg-inset);
             box-shadow: var(--shadow-inset);
             border: 1px solid var(--border-subtle);
-            border-radius: var(--radius-md);
+            border-radius: max(6px, calc(var(--outer-r) - var(--pad)));
             padding: var(--space-4);
         }
 
@@ -1292,7 +1303,7 @@
             flex: none;
         }
         .epg-match-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; }
-        .epg-guide-pane { min-width: 0; padding: var(--space-3); border: 1px solid var(--border-divider); border-radius: var(--radius-md); background: var(--bg-inset); }
+        .epg-guide-pane { --outer-r: var(--radius-md); --pad: var(--space-2); min-width: 0; padding: var(--space-3); border: 1px solid var(--border-divider); border-radius: var(--outer-r); background: var(--bg-inset); }
         .epg-match-schedule-pane { flex: 1 1 0; min-height: 0; overflow: auto; }
         .epg-guide-pane h4 { margin: 0 0 4px; font-size: var(--text-label); color: var(--text-primary); }
         .epg-guide-rows { margin-top: var(--space-2); }
@@ -1304,7 +1315,7 @@
         .epg-guide-placeholder { display: inline-flex; margin: 4px 0; }
         .epg-option-now { display: block; color: var(--color-primary-text); margin-top: 3px; }
         .epg-option-source { display: block; color: var(--text-secondary); margin-top: 3px; font-family: ui-monospace, Consolas, monospace; font-size: var(--text-xs); }
-        .epg-tv-guide { margin: 0 0 var(--space-5); border: 1px solid var(--border-divider); border-radius: var(--radius-md); overflow: hidden; background: var(--bg-elevated); }
+        .epg-tv-guide { --outer-r: var(--radius-md); --pad: var(--space-2); margin: 0 0 var(--space-5); border: 1px solid var(--border-divider); border-radius: var(--outer-r); overflow: hidden; background: var(--bg-elevated); }
         .epg-tv-guide-toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border-divider); flex-wrap: wrap; }
         .epg-tv-guide-toolbar h4 { margin: 0; font-size: var(--text-card-title); }
         .epg-tv-guide-search { width: min(360px, 100%); }
@@ -1316,7 +1327,7 @@
         .epg-tv-guide-nav > div { position: absolute; inset: 0; padding: var(--space-3); overflow-y: auto; }
         .epg-tv-nav-title { margin: var(--space-3) 0 var(--space-2); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: .06em; color: var(--text-secondary); }
         .epg-tv-nav-list { display: grid; gap: 3px; }
-        .epg-tv-nav-button { width: 100%; text-align: left; padding: 8px 10px; border: 0; border-radius: var(--radius-sm); color: var(--text-primary); background: transparent; overflow-wrap: anywhere; }
+        .epg-tv-nav-button { width: 100%; text-align: left; padding: 8px 10px; border: 0; border-radius: max(6px, calc(var(--outer-r) - var(--pad))); color: var(--text-primary); background: transparent; overflow-wrap: anywhere; }
         .epg-tv-nav-button:hover, .epg-tv-nav-button.selected { background: var(--bg-elevated); color: var(--color-primary); }
         .epg-tv-nav-button small { color: var(--text-secondary); margin-left: 5px; }
         .epg-tv-country-item { display: grid; gap: 2px; }
@@ -1327,12 +1338,12 @@
         .epg-tv-section-button { font-size: var(--text-sm); }
         .epg-tv-guide-main { min-width: 0; }
         .epg-tv-preview { display: grid; grid-template-columns: 1fr; gap: var(--space-4); padding: var(--space-4); border-bottom: 1px solid var(--border-divider); }
-        .epg-tv-preview video { width: 100%; aspect-ratio: 16 / 9; display: block; background: #050708; border-radius: var(--radius-sm); object-fit: contain; }
-        .epg-tv-preview-empty { width: 100%; aspect-ratio: 16 / 9; display: grid; place-items: center; color: var(--text-secondary); background: var(--bg-inset); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); text-align: center; padding: var(--space-4); }
+        .epg-tv-preview video { width: 100%; aspect-ratio: 16 / 9; display: block; background: #050708; border-radius: max(6px, calc(var(--outer-r) - var(--pad))); object-fit: contain; }
+        .epg-tv-preview-empty { width: 100%; aspect-ratio: 16 / 9; display: grid; place-items: center; color: var(--text-secondary); background: var(--bg-inset); border: 1px solid var(--border-subtle); border-radius: max(6px, calc(var(--outer-r) - var(--pad))); text-align: center; padding: var(--space-4); }
         .epg-tv-program-info { min-width: 0; align-self: stretch; }
         .epg-tv-program-grid { display: grid; grid-template-columns: minmax(180px, 1fr) 3fr; gap: var(--space-4); align-items: center; }
         .epg-tv-program-channel { min-width: 0; display: flex; align-items: center; gap: 12px; }
-        .epg-tv-program-logo { width: 54px; height: 54px; flex-shrink: 0; object-fit: contain; border-radius: var(--radius-sm); background: var(--bg-inset); padding: 4px; border: 1px solid var(--border-subtle); }
+        .epg-tv-program-logo { width: 54px; height: 54px; flex-shrink: 0; object-fit: contain; border-radius: max(6px, calc(var(--outer-r) - var(--pad))); background: var(--bg-inset); padding: 4px; border: 1px solid var(--border-subtle); }
         .epg-tv-program-channel-text { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
         .epg-tv-program-epg { min-width: 0; min-height: 54px; display: flex; flex-direction: column; justify-content: center; border-left: 1px solid var(--border-divider); padding-left: var(--space-4); }
         .epg-tv-program-info h4 { margin: 0; font-size: var(--text-card-title); overflow-wrap: anywhere; }
@@ -3092,9 +3103,11 @@
         }
 
         .modal-container {
+            --outer-r: var(--radius-xl);
+            --pad: var(--space-3);
             background: var(--bg-elevated);
             border: 1px solid var(--border-subtle);
-            border-radius: var(--radius-xl);
+            border-radius: var(--outer-r);
             max-width: 680px;
             width: 100%;
             max-height: 90vh;
@@ -3134,7 +3147,7 @@
             color: var(--text-secondary);
             width: 34px;
             height: 34px;
-            border-radius: var(--radius-sm);
+            border-radius: max(6px, calc(var(--outer-r) - var(--pad)));
             cursor: pointer;
             display: inline-flex;
             align-items: center;
@@ -3149,7 +3162,23 @@
         }
 
         .modal-body {
-            padding: var(--space-6);
+            --outer-r: var(--radius-xl);
+            --pad: var(--space-3);
+            padding: var(--space-5);
+        }
+
+        .modal-body .neu-card {
+            --outer-r: max(8px, calc(var(--radius-xl) - var(--space-3)));
+            --pad: var(--space-2);
+            border-radius: var(--outer-r);
+        }
+
+        .modal-body .neu-inset-box {
+            border-radius: max(6px, calc(var(--outer-r) - var(--pad)));
+        }
+
+        .modal-body .neu-card .btn {
+            border-radius: max(6px, calc(var(--outer-r) - var(--pad)));
         }
 
         .modal-footer {
