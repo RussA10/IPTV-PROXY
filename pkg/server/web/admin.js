@@ -911,7 +911,7 @@
             <div class="backup-test-progress-header">
                 <div class="backup-test-progress-stats">
                     <span class="spinner" style="width:14px;height:14px;border-width:2px;"></span>
-                    <strong>Testing in batches of 5</strong>
+                    <strong>Testing servers one by one</strong>
                     <span>${st.completed} / ${st.total} (${pct}%)</span>
                     <span class="badge badge-green">${st.online} Online</span>
                     <span class="badge badge-danger">${st.offline} Offline</span>
@@ -1005,35 +1005,25 @@
         renderBackupTestProgress();
         renderFailoverPool();
 
-        const batchSize = 5;
         try {
-            for (let i = 0; i < tasks.length; i += batchSize) {
+            for (const task of tasks) {
                 if (state.backupTestState.cancelled) break;
-                const batch = tasks.slice(i, i + batchSize);
 
-                batch.forEach(t => {
-                    state.backupTestState.queuedKeys.delete(t.key);
-                    state.backupTestState.testingKeys.add(t.key);
-                });
+                state.backupTestState.queuedKeys.delete(task.key);
+                state.backupTestState.testingKeys.add(task.key);
                 renderBackupTestProgress();
                 renderFailoverPool();
 
-                const byProvider = new Map();
-                batch.forEach(t => {
-                    if (!byProvider.has(t.providerId)) {
-                        byProvider.set(t.providerId, {
-                            ...t.provider,
-                            xtream_base_url: '',
-                            backup_urls: []
-                        });
-                    }
-                    byProvider.get(t.providerId).backup_urls.push(t.url);
-                });
+                const singleProvider = {
+                    ...task.provider,
+                    xtream_base_url: '',
+                    backup_urls: [task.url]
+                };
 
                 const res = await fetch('/admin/api/providers/test', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ providers: Array.from(byProvider.values()) }),
+                    body: JSON.stringify({ providers: [singleProvider] }),
                     signal: abortController.signal
                 });
                 if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -1051,7 +1041,7 @@
                     });
                 });
 
-                batch.forEach(t => state.backupTestState.testingKeys.delete(t.key));
+                state.backupTestState.testingKeys.delete(task.key);
                 renderBackupTestProgress();
                 renderFailoverPool();
             }

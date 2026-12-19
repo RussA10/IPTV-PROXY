@@ -1,3 +1,68 @@
+# Backup Provider & IPTV Server Performance Analyzer Changelog (2026-12-19)
+
+## 1. Synthèse de l'analyse « IPTV Server Performance Analyzer »
+
+Un audit complet en lecture seule (**924 sondes HTTP**, **3 passes intercalées** en mode Direct VPS `eth0` et via le tunnel VPN `iptv-proxy-gluetun`) a été réalisé sur l'inventaire initial de **154 serveurs de backup** (`38` IPv4 littérales + `116` domaines FQDN) :
+
+- **Disponibilité & nettoyage DNS :**
+  - **143 serveurs (92,86 %)** ont répondu `HTTP 200 OK` à `100 %` (`858/858` sondes réussies en Direct et via Gluetun).
+  - **11 serveurs (7,14 %)** étaient totalement hors service (`0 %` de disponibilité) à cause d'erreurs DNS faisant autorité (`8 NXDOMAIN`, `2 NODATA`, `1 SERVFAIL`) et ont été exclus immédiatement.
+- **Consolidation d'infrastructure (absence de diversité géographique réelle) :**
+  - **100 % des 143 hôtes actifs** aboutissent dans **un seul et même sous-réseau IPv4 `/24`** (`60` adresses IP uniques observées), derrière une configuration frontale identique `nginx/1.18.0 (Ubuntu)` sans proxy CDN Cloudflare.
+  - Les **105 domaines actifs** utilisent tous un **`TTL = 60s`** réparti sur **12 pools round-robin de 4 IP** espacées d'un pas fixe de `+63` (**90 domaines sur 105** partagent exactement les **4 mêmes adresses IP**, dont **22 alias `CNAME`** et **13 doublons `www.*`** qui ajoutent une résolution DNS supplémentaire inutile).
+- **Comparaison de latence (IPv4 littérales vs Domaines, Direct vs Gluetun VPN) :**
+  - **IPv4 littérales (zéro pénalité DNS) :** TTFB médian de **`192,13 ms`** en Direct (`35/38` classés `EXCELLENT < 200 ms`) et **`218,70 ms`** via Gluetun VPN, avec une gigue (*jitter*) inférieure à **`0,90 ms`** sur les meilleurs nœuds (`0,16 ms` à `0,83 ms`).
+  - **Domaines FQDN (`TTL = 60s`) :** TTFB médian de **`253,52 ms`** en Direct et **`254,56 ms`** via Gluetun (`+36` à `+62 ms` de surcoût DNS récurrent toutes les 60 secondes), avec un risque de pic DNS dans le tunnel VPN (jusqu'à **`1 294,19 ms`** observés sur un domaine instable, gigue `474,77 ms`).
+  - **Surcoût pur du tunnel Gluetun (NordVPN OpenVPN, `tun0` MTU `1431`) :** **`+26,57 ms`** de TTFB médian avec **`0` paquet perdu**.
+- **Filtrage WAF Nginx (`User-Agent`) :**
+  - Tous les serveurs actifs rejettent les User-Agents CLI (`curl/*`, `wget`, `python`) par un `TCP RST` immédiat (`Nginx return 444`), tandis que le `User-Agent` applicatif configuré (`IPTVSmartersPro`) obtient `HTTP 200 OK` sur 100 % des hôtes résolvables.
+- **Réduction du pool de failover :**
+  - Comme des dizaines d'URL pointaient vers les mêmes pools de 4 IP, l'inventaire de **154 backups** a été réduit à **moins de 10 serveurs optimaux** sélectionnés sur des pools IP distincts (priorité aux IPv4 littérales à gigue `< 0,9 ms` et aux domaines apex Direct-A les plus stables).
+
+*(Les rapports complets, CSV de benchmark et tableau de bord HTML restent stockés localement dans `diagnostics/iptv_audit_20261219/` sans exposer d'adresses IP ou d'URL de fournisseurs sur GitHub.)*
+
+---
+
+## 2. Changements appliqués au test des serveurs de backup (Test un par un)
+
+Le test groupé par lots de 5 (`batchSize = 5` / `maxConcurrentTests = 5`), initialement mis en place pour accélérer la vérification de 154 serveurs, a été remplacé par un **test séquentiel un par un** adapté à un pool réduit (`< 10` backups). Cela évite les pics de connexions simultanées sur le compte Xtream (`max_connections`) ainsi que la contention sur le mono-vCPU du VPS, tout en mesurant la latence réelle isolée de chaque serveur :
+
+- **Interface Web ([pkg/server/web/admin.js](pkg/server/web/admin.js)) :**
+  - `runBackupTests` : suppression du découpage par groupes de 5 (`batchSize = 5`) ; chaque serveur (principal + backups) est désormais testé individuellement l'un après l'autre avec mise à jour immédiate du statut (`Testing` → `Completed · sorted by speed`) et de la barre de progression.
+  - `renderBackupTestProgress` : libellé mis à jour de `Testing in batches of 5` vers `Testing servers one by one`.
+- **Serveur Go ([pkg/server/admin.go](pkg/server/admin.go)) :**
+  - `adminTestProviders` (`/admin/api/providers/test`) : suppression du parallélisme par lots (`maxConcurrentTests = 5` / `sync.WaitGroup`) au profit d'une exécution séquentielle unitaire avec arrêt immédiat si le contexte HTTP est annulé (`Stop`).
+  - `adminTestProvider` (`/admin/api/provider/test`) : passage des tests d'URL en exécution séquentielle un par un (suppression des goroutines simultanées) avec vérification d'annulation du contexte.
+
+---
+
+## 3. Comment revenir en arrière (Rollback — « Backup Provider »)
+
+Les branches de sauvegarde créées avant cette mise à jour sont :
+- **Backup Local (PC) :** `backup/2026-12-19-pre-Backup-Provider-pc` *(état exact du PC avant « Backup Provider »)*
+- **Backup GitHub (`origin`) :** `backup/2026-12-19-pre-Backup-Provider` *(état exact de GitHub `origin/main` avant le push)*
+
+### Option A — Revenir à la sauvegarde locale du PC (`backup/2026-12-19-pre-Backup-Provider-pc`)
+```powershell
+cd D:\GitHub\IPTV-PROXY
+git checkout main
+git reset --hard backup/2026-12-19-pre-Backup-Provider-pc
+# Pour pousser ce retour arrière sur GitHub si nécessaire :
+git push origin main --force-with-lease
+```
+
+### Option B — Revenir à la sauvegarde GitHub (`backup/2026-12-19-pre-Backup-Provider`, sur PC ou VPS)
+```bash
+git fetch origin
+git checkout -B main origin/backup/2026-12-19-pre-Backup-Provider
+# Sur GitHub si vous souhaitez restaurer origin/main à cet état :
+git push origin main --force-with-lease
+# Sur le VPS pour reconstruire le conteneur :
+docker compose up -d --build
+```
+
+---
+
 # Performance Audit & Optimizations Changelog (2026-12-18)
 
 ## Résumé des changements appliqués
