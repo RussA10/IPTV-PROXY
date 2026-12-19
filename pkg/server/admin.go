@@ -1001,72 +1001,60 @@ func (c *Config) adminTestProviders(ctx *gin.Context) {
 		}
 	}
 
-	const maxConcurrentTests = 5
 	const testStartInterval = 200 * time.Millisecond
 	var lastStartedAt time.Time
-	for batchStart := 0; batchStart < len(tasks); batchStart += maxConcurrentTests {
-		batchEnd := batchStart + maxConcurrentTests
-		if batchEnd > len(tasks) {
-			batchEnd = len(tasks)
+	for _, task := range tasks {
+		if ctx.Request.Context().Err() != nil {
+			break
 		}
-
-		var batchWG sync.WaitGroup
-		for taskIndex := batchStart; taskIndex < batchEnd; taskIndex++ {
-			if !lastStartedAt.IsZero() {
-				if wait := testStartInterval - time.Since(lastStartedAt); wait > 0 {
-					time.Sleep(wait)
-				}
+		if !lastStartedAt.IsZero() {
+			if wait := testStartInterval - time.Since(lastStartedAt); wait > 0 {
+				time.Sleep(wait)
 			}
-			lastStartedAt = time.Now()
-
-			task := tasks[taskIndex]
-			batchWG.Add(1)
-			go func(task urlTestTask) {
-				defer batchWG.Done()
-				provider := task.provider
-				start := time.Now()
-				userAgent := provider.UserAgent
-				if userAgent == "" {
-					userAgent = c.GetUpstreamUserAgent()
-				}
-
-				client, err := xtreamapi.New(provider.XtreamUser, provider.XtreamPassword, task.targetURL, userAgent, provider.Referer)
-				latency := time.Since(start).Milliseconds()
-				if err != nil {
-					summaries[task.providerIndex].Results[task.resultIndex] = urlTestResult{
-						URL: task.targetURL, Online: false, LatencyMs: latency,
-						Message: fmt.Sprintf("Failed: %v", err),
-					}
-					return
-				}
-
-				liveCats, err := client.GetLiveCategories()
-				if err != nil {
-					summaries[task.providerIndex].Results[task.resultIndex] = urlTestResult{
-						URL: task.targetURL, Online: false, LatencyMs: latency,
-						Message: fmt.Sprintf("Auth ok, category fetch error: %v", err),
-					}
-					return
-				}
-
-				expDateStr := ""
-				if client.UserInfo.ExpDate != nil && !client.UserInfo.ExpDate.IsZero() {
-					expDateStr = client.UserInfo.ExpDate.Time.Format("2006-01-02")
-				}
-				maxConnStr := fmt.Sprintf("%d", client.UserInfo.MaxConnections)
-
-				summaries[task.providerIndex].Results[task.resultIndex] = urlTestResult{
-					URL: task.targetURL, Online: true, LatencyMs: latency,
-					CategoriesCount: len(liveCats),
-					Message:         fmt.Sprintf("Online! %d live categories", len(liveCats)),
-					Status:          client.UserInfo.Status,
-					ExpDate:         expDateStr,
-					MaxConnections:  maxConnStr,
-					ServerURL:       client.ServerInfo.URL,
-				}
-			}(task)
 		}
-		batchWG.Wait()
+		lastStartedAt = time.Now()
+
+		provider := task.provider
+		start := time.Now()
+		userAgent := provider.UserAgent
+		if userAgent == "" {
+			userAgent = c.GetUpstreamUserAgent()
+		}
+
+		client, err := xtreamapi.New(provider.XtreamUser, provider.XtreamPassword, task.targetURL, userAgent, provider.Referer)
+		latency := time.Since(start).Milliseconds()
+		if err != nil {
+			summaries[task.providerIndex].Results[task.resultIndex] = urlTestResult{
+				URL: task.targetURL, Online: false, LatencyMs: latency,
+				Message: fmt.Sprintf("Failed: %v", err),
+			}
+			continue
+		}
+
+		liveCats, err := client.GetLiveCategories()
+		if err != nil {
+			summaries[task.providerIndex].Results[task.resultIndex] = urlTestResult{
+				URL: task.targetURL, Online: false, LatencyMs: latency,
+				Message: fmt.Sprintf("Auth ok, category fetch error: %v", err),
+			}
+			continue
+		}
+
+		expDateStr := ""
+		if client.UserInfo.ExpDate != nil && !client.UserInfo.ExpDate.IsZero() {
+			expDateStr = client.UserInfo.ExpDate.Time.Format("2006-01-02")
+		}
+		maxConnStr := fmt.Sprintf("%d", client.UserInfo.MaxConnections)
+
+		summaries[task.providerIndex].Results[task.resultIndex] = urlTestResult{
+			URL: task.targetURL, Online: true, LatencyMs: latency,
+			CategoriesCount: len(liveCats),
+			Message:         fmt.Sprintf("Online! %d live categories", len(liveCats)),
+			Status:          client.UserInfo.Status,
+			ExpDate:         expDateStr,
+			MaxConnections:  maxConnStr,
+			ServerURL:       client.ServerInfo.URL,
+		}
 	}
 
 	for providerIndex := range summaries {
@@ -1460,69 +1448,65 @@ func (c *Config) adminTestProvider(ctx *gin.Context) {
 	}
 
 	results := make([]urlTestResult, len(urlsToTest))
-	var wg sync.WaitGroup
 
-	for i, testURL := range urlsToTest {
-		wg.Add(1)
-		go func(idx int, targetURL string) {
-			defer wg.Done()
+	for idx, targetURL := range urlsToTest {
+		if ctx.Request.Context().Err() != nil {
+			break
+		}
 
-			start := time.Now()
-			ref := targetURL
-			if payload.Referer != "" && payload.Referer != payload.XtreamBaseURL {
-				ref = payload.Referer
-			}
+		start := time.Now()
+		ref := targetURL
+		if payload.Referer != "" && payload.Referer != payload.XtreamBaseURL {
+			ref = payload.Referer
+		}
 
-			testUA := strings.TrimSpace(payload.UserAgent)
-			if testUA == "" {
-				testUA = c.GetUpstreamUserAgent()
-			}
+		testUA := strings.TrimSpace(payload.UserAgent)
+		if testUA == "" {
+			testUA = c.GetUpstreamUserAgent()
+		}
 
-			client, err := xtreamapi.New(user, pass, targetURL, testUA, ref)
-			latency := time.Since(start).Milliseconds()
+		client, err := xtreamapi.New(user, pass, targetURL, testUA, ref)
+		latency := time.Since(start).Milliseconds()
 
-			if err != nil {
-				results[idx] = urlTestResult{
-					URL:       targetURL,
-					Online:    false,
-					LatencyMs: latency,
-					Message:   fmt.Sprintf("Connection failed: %v", err),
-				}
-				return
-			}
-
-			liveCats, err := client.GetLiveCategories()
-			if err != nil {
-				results[idx] = urlTestResult{
-					URL:       targetURL,
-					Online:    false,
-					LatencyMs: latency,
-					Message:   fmt.Sprintf("Auth ok, but category fetch failed: %v", err),
-				}
-				return
-			}
-
-			expDateStr := ""
-			if client.UserInfo.ExpDate != nil && !client.UserInfo.ExpDate.IsZero() {
-				expDateStr = client.UserInfo.ExpDate.Time.Format("2006-01-02")
-			}
-			maxConnStr := fmt.Sprintf("%d", client.UserInfo.MaxConnections)
-
+		if err != nil {
 			results[idx] = urlTestResult{
-				URL:             targetURL,
-				Online:          true,
-				LatencyMs:       latency,
-				CategoriesCount: len(liveCats),
-				Message:         fmt.Sprintf("Online! Found %d live categories.", len(liveCats)),
-				Status:          client.UserInfo.Status,
-				ExpDate:         expDateStr,
-				MaxConnections:  maxConnStr,
-				ServerURL:       client.ServerInfo.URL,
+				URL:       targetURL,
+				Online:    false,
+				LatencyMs: latency,
+				Message:   fmt.Sprintf("Connection failed: %v", err),
 			}
-		}(i, testURL)
-	}
+			continue
+		}
 
-	wg.Wait()
+		liveCats, err := client.GetLiveCategories()
+		if err != nil {
+			results[idx] = urlTestResult{
+				URL:       targetURL,
+				Online:    false,
+				LatencyMs: latency,
+				Message:   fmt.Sprintf("Auth ok, but category fetch failed: %v", err),
+			}
+			continue
+		}
+
+		expDateStr := ""
+		if client.UserInfo.ExpDate != nil && !client.UserInfo.ExpDate.IsZero() {
+			expDateStr = client.UserInfo.ExpDate.Time.Format("2006-01-02")
+		}
+		maxConnStr := fmt.Sprintf("%d", client.UserInfo.MaxConnections)
+
+		results[idx] = urlTestResult{
+			URL:             targetURL,
+			Online:          true,
+			LatencyMs:       latency,
+			CategoriesCount: len(liveCats),
+			Message:         fmt.Sprintf("Online! Found %d live categories.", len(liveCats)),
+			Status:          client.UserInfo.Status,
+			ExpDate:         expDateStr,
+			MaxConnections:  maxConnStr,
+			ServerURL:       client.ServerInfo.URL,
+		}
+	}
 
 	// Overall success if at least primary or one URL works
 	anyOnline := false
