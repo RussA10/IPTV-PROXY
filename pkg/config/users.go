@@ -196,6 +196,7 @@ type UserManager struct {
 	sync.RWMutex
 	Path           string
 	Users          []UserItem
+	userIndex      map[string]int        // username -> index in Users slice (O(1) lookup)
 	slots          map[string]*UserSlots // keyed by username
 	persistPending atomic.Bool
 }
@@ -203,16 +204,31 @@ type UserManager struct {
 // NewUserManager initializes the user manager and loads users from disk.
 func NewUserManager(path string, defaultUser, defaultPassword string) *UserManager {
 	m := &UserManager{
-		Path:  path,
-		Users: []UserItem{},
-		slots: make(map[string]*UserSlots),
+		Path:      path,
+		Users:     []UserItem{},
+		userIndex: make(map[string]int),
+		slots:     make(map[string]*UserSlots),
 	}
 	m.Load(defaultUser, defaultPassword)
 	return m
 }
 
+func (m *UserManager) rebuildUserIndexUnlocked() {
+	m.userIndex = make(map[string]int, len(m.Users))
+	for i := range m.Users {
+		m.userIndex[m.Users[i].Username] = i
+	}
+}
+
 // getUserSlots returns or initializes UserSlots for a username.
 func (m *UserManager) getUserSlots(username string) *UserSlots {
+	m.RLock()
+	if s, ok := m.slots[username]; ok {
+		m.RUnlock()
+		return s
+	}
+	m.RUnlock()
+
 	m.Lock()
 	defer m.Unlock()
 	if s, ok := m.slots[username]; ok {
@@ -246,6 +262,7 @@ func (m *UserManager) Load(defaultUser, defaultPassword string) {
 					CreatedAt:      time.Now(),
 				},
 			}
+			m.rebuildUserIndexUnlocked()
 			_ = m.saveUnlocked()
 		}
 		return
@@ -274,11 +291,13 @@ func (m *UserManager) Load(defaultUser, defaultPassword string) {
 			CreatedAt:      time.Now(),
 		})
 		m.Users = users
+		m.rebuildUserIndexUnlocked()
 		_ = m.saveUnlocked()
 		return
 	}
 
 	m.Users = users
+	m.rebuildUserIndexUnlocked()
 	log.Printf("[iptv-proxy] Loaded %d users successfully from %s", len(m.Users), m.Path)
 }
 
@@ -311,6 +330,7 @@ func (m *UserManager) Save(users []UserItem) error {
 		}
 	}
 	m.Users = users
+	m.rebuildUserIndexUnlocked()
 	return m.saveUnlocked()
 }
 
@@ -318,6 +338,22 @@ func (m *UserManager) Save(users []UserItem) error {
 func (m *UserManager) Authenticate(username, password string) (*UserItem, bool) {
 	m.RLock()
 	defer m.RUnlock()
+
+	if m.userIndex != nil {
+		idx, ok := m.userIndex[username]
+		if !ok || idx < 0 || idx >= len(m.Users) {
+			return nil, false
+		}
+		u := m.Users[idx]
+		if !u.Enabled {
+			return nil, false
+		}
+		if subtle.ConstantTimeCompare([]byte(u.Password), []byte(password)) == 1 {
+			copyU := u
+			return &copyU, true
+		}
+		return nil, false
+	}
 
 	for _, u := range m.Users {
 		if !u.Enabled {
@@ -339,13 +375,18 @@ func (m *UserManager) RecordLogin(username string) {
 	m.Lock()
 	now := time.Now()
 	persist := false
-	for i := range m.Users {
-		if m.Users[i].Username != username {
-			continue
+	if idx, ok := m.userIndex[username]; ok && idx >= 0 && idx < len(m.Users) {
+		persist = now.Sub(m.Users[idx].LastLogin) >= lastLoginPersistInterval
+		m.Users[idx].LastLogin = now
+	} else {
+		for i := range m.Users {
+			if m.Users[i].Username != username {
+				continue
+			}
+			persist = now.Sub(m.Users[i].LastLogin) >= lastLoginPersistInterval
+			m.Users[i].LastLogin = now
+			break
 		}
-		persist = now.Sub(m.Users[i].LastLogin) >= lastLoginPersistInterval
-		m.Users[i].LastLogin = now
-		break
 	}
 	if !persist || !m.persistPending.CompareAndSwap(false, true) {
 		m.Unlock()
@@ -365,6 +406,13 @@ func (m *UserManager) RecordLogin(username string) {
 func (m *UserManager) GetUserByUsername(username string) (*UserItem, bool) {
 	m.RLock()
 	defer m.RUnlock()
+	if m.userIndex != nil {
+		if idx, ok := m.userIndex[username]; ok && idx >= 0 && idx < len(m.Users) {
+			copyU := m.Users[idx]
+			return &copyU, true
+		}
+		return nil, false
+	}
 	for _, u := range m.Users {
 		if u.Username == username {
 			copyU := u

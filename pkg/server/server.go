@@ -49,47 +49,6 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-type LogRingBuffer struct {
-	sync.Mutex
-	lines []string
-	max   int
-}
-
-var globalLogBuffer = &LogRingBuffer{max: 1000}
-
-func (b *LogRingBuffer) Write(p []byte) (n int, err error) {
-	b.Lock()
-	defer b.Unlock()
-	str := string(p)
-	parts := strings.Split(str, "\n")
-	for _, line := range parts {
-		clean := strings.TrimRight(line, "\r")
-		if clean != "" {
-			b.lines = append(b.lines, clean)
-			if len(b.lines) > b.max {
-				b.lines = b.lines[len(b.lines)-b.max:]
-			}
-		}
-	}
-	return len(p), nil
-}
-
-func (b *LogRingBuffer) GetTail(n int) []string {
-	b.Lock()
-	defer b.Unlock()
-	if n <= 0 || n > len(b.lines) {
-		n = len(b.lines)
-	}
-	start := len(b.lines) - n
-	res := make([]string, n)
-	copy(res, b.lines[start:])
-	return res
-}
-
-func init() {
-	log.SetOutput(io.MultiWriter(os.Stderr, globalLogBuffer))
-}
-
 var defaultProxyfiedM3UPath = filepath.Join(os.TempDir(), uuid.NewV4().String()+".iptv-proxy.m3u")
 var endpointAntiColision = strings.Split(uuid.NewV4().String(), "-")[0]
 
@@ -137,10 +96,13 @@ type Config struct {
 	vodMetadataTried      sync.Map
 	seriesCacheSaveMu     sync.Mutex
 
-	dataDir       string
-	adminAuthPath string
-	startedAt     time.Time
-	sysLogBuffer  *SystemLogBuffer
+	dataDir          string
+	adminAuthPath    string
+	adminAuthMu      sync.RWMutex
+	adminAuthCached  *AdminCredentials
+	adminAuthLoaded  bool
+	startedAt        time.Time
+	sysLogBuffer     *SystemLogBuffer
 
 	refreshing      map[string]bool
 	refreshingMutex sync.Mutex
@@ -400,66 +362,24 @@ func (c *Config) marshallIntoForUser(into *os.File, xtream bool, user, password 
 	return c.marshallPlaylistIntoForUser(into, c.playlist, xtream, user, password)
 }
 
-func (c *Config) marshallPlaylistIntoForUser(into *os.File, playlist *m3u.Playlist, xtream bool, user, password string) error {
-	filteredTrack := make([]m3u.Track, 0, len(playlist.Tracks))
-	bw := bufio.NewWriterSize(into, 64*1024)
-
-	ret := 0
-	bw.WriteString("#EXTM3U\n") // nolint: errcheck
-	for i, track := range playlist.Tracks {
-		var buffer bytes.Buffer
-
-		buffer.WriteString("#EXTINF:")                       // nolint: errcheck
-		buffer.WriteString(fmt.Sprintf("%d ", track.Length)) // nolint: errcheck
-		for i := range track.Tags {
-			if i == len(track.Tags)-1 {
-				buffer.WriteString(fmt.Sprintf("%s=%q", track.Tags[i].Name, track.Tags[i].Value)) // nolint: errcheck
-				continue
-			}
-			buffer.WriteString(fmt.Sprintf("%s=%q ", track.Tags[i].Name, track.Tags[i].Value)) // nolint: errcheck
-		}
-
-		uri, err := c.replaceURLForUser(track.URI, i-ret, xtream, user, password)
-		if err != nil {
-			ret++
-			log.Printf("ERROR: track: %s: %s", track.Name, err)
-			continue
-		}
-
-		bw.WriteString(fmt.Sprintf("%s, %s\n%s\n", buffer.String(), track.Name, uri)) // nolint: errcheck
-
-		filteredTrack = append(filteredTrack, track)
-	}
-	playlist.Tracks = filteredTrack
-
-	if err := bw.Flush(); err != nil {
-		return err
-	}
-	return into.Sync()
+type urlRewriteContext struct {
+	protocol    string
+	hostPort    string
+	customEnd   string
+	escapedUser string
+	escapedPass string
+	replacer    *strings.Replacer
 }
 
-// ReplaceURL replace original playlist url by proxy url
-func (c *Config) replaceURL(uri string, trackIndex int, xtream bool) (string, error) {
-	return c.replaceURLForUser(uri, trackIndex, xtream, c.User.String(), c.Password.String())
-}
-
-// ReplaceURLForUser replaces original playlist url with proxy url pointing to the specific authenticated user
-func (c *Config) replaceURLForUser(uri string, trackIndex int, xtream bool, user, password string) (string, error) {
-	oriURL, err := url.Parse(uri)
-	if err != nil {
-		return "", err
-	}
-
+func (c *Config) buildURLRewriteContext(xtream bool, user, password string) urlRewriteContext {
 	protocol := "http"
 	if c.HTTPS {
 		protocol = "https"
 	}
-
 	customEnd := strings.Trim(c.CustomEndpoint, "/")
 	if customEnd != "" {
-		customEnd = fmt.Sprintf("/%s", customEnd)
+		customEnd = "/" + customEnd
 	}
-
 	escapedUser := url.PathEscape(user)
 	escapedPass := url.PathEscape(password)
 	if escapedUser == "" {
@@ -469,24 +389,59 @@ func (c *Config) replaceURLForUser(uri string, trackIndex int, xtream bool, user
 		escapedPass = c.Password.PathEscape()
 	}
 
-	uriPath := oriURL.EscapedPath()
+	var replacer *strings.Replacer
 	if xtream {
+		var pairs []string
+		seen := make(map[string]bool)
+		addPair := func(oldToken, newToken string) {
+			if oldToken == "" || oldToken == newToken || seen[oldToken] {
+				return
+			}
+			seen[oldToken] = true
+			pairs = append(pairs, oldToken, newToken)
+		}
 		if c.XtreamUser.String() != "" && c.XtreamPassword.String() != "" {
-			uriPath = strings.ReplaceAll(uriPath, c.XtreamUser.PathEscape(), escapedUser)
-			uriPath = strings.ReplaceAll(uriPath, c.XtreamPassword.PathEscape(), escapedPass)
+			addPair(c.XtreamUser.PathEscape(), escapedUser)
+			addPair(c.XtreamPassword.PathEscape(), escapedPass)
 		}
 		if c.ProxyConfig != nil && c.ProxyConfig.Provider != nil {
 			for _, prov := range c.ProxyConfig.Provider.GetProviders() {
 				if prov.XtreamUser != "" {
-					uriPath = strings.ReplaceAll(uriPath, url.PathEscape(prov.XtreamUser), escapedUser)
+					addPair(url.PathEscape(prov.XtreamUser), escapedUser)
 				}
 				if prov.XtreamPassword != "" {
-					uriPath = strings.ReplaceAll(uriPath, url.PathEscape(prov.XtreamPassword), escapedPass)
+					addPair(url.PathEscape(prov.XtreamPassword), escapedPass)
 				}
 			}
 		}
+		if len(pairs) > 0 {
+			replacer = strings.NewReplacer(pairs...)
+		}
+	}
+
+	return urlRewriteContext{
+		protocol:    protocol,
+		hostPort:    fmt.Sprintf("%s:%d", c.HostConfig.Hostname, c.AdvertisedPort),
+		customEnd:   customEnd,
+		escapedUser: escapedUser,
+		escapedPass: escapedPass,
+		replacer:    replacer,
+	}
+}
+
+func (c *Config) replaceURLWithCtx(rc urlRewriteContext, uri string, trackIndex int, xtream bool) (string, error) {
+	oriURL, err := url.Parse(uri)
+	if err != nil {
+		return "", err
+	}
+
+	uriPath := oriURL.EscapedPath()
+	if xtream {
+		if rc.replacer != nil {
+			uriPath = rc.replacer.Replace(uriPath)
+		}
 	} else {
-		uriPath = path.Join("/", c.endpointAntiColision, escapedUser, escapedPass, fmt.Sprintf("%d", trackIndex), path.Base(uriPath))
+		uriPath = path.Join("/", c.endpointAntiColision, rc.escapedUser, rc.escapedPass, strconv.Itoa(trackIndex), path.Base(uriPath))
 	}
 
 	basicAuth := oriURL.User.String()
@@ -494,49 +449,177 @@ func (c *Config) replaceURLForUser(uri string, trackIndex int, xtream bool, user
 		basicAuth += "@"
 	}
 
-	newURI := fmt.Sprintf(
-		"%s://%s%s:%d%s%s",
-		protocol,
-		basicAuth,
-		c.HostConfig.Hostname,
-		c.AdvertisedPort,
-		customEnd,
-		uriPath,
-	)
+	var b strings.Builder
+	b.Grow(len(rc.protocol) + 3 + len(basicAuth) + len(rc.hostPort) + len(rc.customEnd) + len(uriPath))
+	b.WriteString(rc.protocol)
+	b.WriteString("://")
+	b.WriteString(basicAuth)
+	b.WriteString(rc.hostPort)
+	b.WriteString(rc.customEnd)
+	b.WriteString(uriPath)
+	return b.String(), nil
+}
 
-	newURL, err := url.Parse(newURI)
-	if err != nil {
-		return "", err
+func (c *Config) marshallPlaylistIntoForUser(into *os.File, playlist *m3u.Playlist, xtream bool, user, password string) error {
+	filteredTrack := make([]m3u.Track, 0, len(playlist.Tracks))
+	bw := bufio.NewWriterSize(into, 128*1024)
+	rc := c.buildURLRewriteContext(xtream, user, password)
+
+	ret := 0
+	_, _ = bw.WriteString("#EXTM3U\n")
+	var tagBuf bytes.Buffer
+	var numBuf [24]byte
+
+	for i, track := range playlist.Tracks {
+		uri, err := c.replaceURLWithCtx(rc, track.URI, i-ret, xtream)
+		if err != nil {
+			ret++
+			log.Printf("ERROR: track: %s: %s", track.Name, err)
+			continue
+		}
+
+		tagBuf.Reset()
+		tagBuf.WriteString("#EXTINF:")
+		tagBuf.Write(strconv.AppendInt(numBuf[:0], int64(track.Length), 10))
+		tagBuf.WriteByte(' ')
+		for idx := range track.Tags {
+			tagBuf.WriteString(track.Tags[idx].Name)
+			tagBuf.WriteString(`="`)
+			tagBuf.WriteString(strings.ReplaceAll(track.Tags[idx].Value, `"`, `\"`))
+			tagBuf.WriteByte('"')
+			if idx < len(track.Tags)-1 {
+				tagBuf.WriteByte(' ')
+			}
+		}
+		tagBuf.WriteString(", ")
+		tagBuf.WriteString(track.Name)
+		tagBuf.WriteByte('\n')
+		tagBuf.WriteString(uri)
+		tagBuf.WriteByte('\n')
+
+		_, _ = bw.Write(tagBuf.Bytes())
+		filteredTrack = append(filteredTrack, track)
 	}
+	playlist.Tracks = filteredTrack
 
-	return newURL.String(), nil
+	return bw.Flush()
+}
+
+// ReplaceURL replace original playlist url by proxy url
+func (c *Config) replaceURL(uri string, trackIndex int, xtream bool) (string, error) {
+	return c.replaceURLForUser(uri, trackIndex, xtream, c.User.String(), c.Password.String())
+}
+
+// ReplaceURLForUser replaces original playlist url with proxy url pointing to the specific authenticated user
+func (c *Config) replaceURLForUser(uri string, trackIndex int, xtream bool, user, password string) (string, error) {
+	rc := c.buildURLRewriteContext(xtream, user, password)
+	return c.replaceURLWithCtx(rc, uri, trackIndex, xtream)
+}
+
+type dnsCacheEntry struct {
+	ip        string
+	expiresAt time.Time
+}
+
+var (
+	upstreamDNSCache   = make(map[string]dnsCacheEntry)
+	upstreamDNSCacheMu sync.RWMutex
+)
+
+const upstreamDNSCacheTTL = 5 * time.Minute
+
+func newCachingDialContext(baseDialer *net.Dialer) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil || host == "" || net.ParseIP(host) != nil {
+			return baseDialer.DialContext(ctx, network, addr)
+		}
+
+		lowerHost := strings.ToLower(host)
+		now := time.Now()
+		upstreamDNSCacheMu.RLock()
+		cached, ok := upstreamDNSCache[lowerHost]
+		upstreamDNSCacheMu.RUnlock()
+		if ok && now.Before(cached.expiresAt) && cached.ip != "" {
+			conn, dialErr := baseDialer.DialContext(ctx, network, net.JoinHostPort(cached.ip, port))
+			if dialErr == nil {
+				return conn, nil
+			}
+			// Cached IP failed to connect; evict and fall back to fresh DNS resolution
+			upstreamDNSCacheMu.Lock()
+			delete(upstreamDNSCache, lowerHost)
+			upstreamDNSCacheMu.Unlock()
+		}
+
+		ips, lookupErr := net.DefaultResolver.LookupIPAddr(ctx, host)
+		if lookupErr != nil || len(ips) == 0 {
+			return baseDialer.DialContext(ctx, network, addr)
+		}
+
+		selectedIP := ips[0].IP.String()
+		for _, candidate := range ips {
+			if ipv4 := candidate.IP.To4(); ipv4 != nil {
+				selectedIP = ipv4.String()
+				break
+			}
+		}
+
+		upstreamDNSCacheMu.Lock()
+		if len(upstreamDNSCache) > 1024 {
+			for k, v := range upstreamDNSCache {
+				if now.After(v.expiresAt) {
+					delete(upstreamDNSCache, k)
+				}
+			}
+		}
+		upstreamDNSCache[lowerHost] = dnsCacheEntry{
+			ip:        selectedIP,
+			expiresAt: now.Add(upstreamDNSCacheTTL),
+		}
+		upstreamDNSCacheMu.Unlock()
+
+		return baseDialer.DialContext(ctx, network, net.JoinHostPort(selectedIP, port))
+	}
 }
 
 func newUpstreamHTTPClient(cfg *Config) *http.Client {
+	var proxyURL *url.URL
 	proxyFunc := http.ProxyFromEnvironment
 	for _, envKey := range []string{"ALL_PROXY", "all_proxy", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"} {
 		if val := os.Getenv(envKey); val != "" {
 			if u, err := url.Parse(val); err == nil {
+				proxyURL = u
 				proxyFunc = http.ProxyURL(u)
 				break
 			}
 		}
 	}
 
+	baseDialer := &net.Dialer{
+		Timeout:   10 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}
+	dialCtx := baseDialer.DialContext
+	// When connecting directly (or via HTTP proxy where DialContext resolves target/proxy),
+	// cache DNS lookups in memory for 5 minutes to avoid recurring 60s TTL DNS penalties.
+	// Note: for SOCKS5 proxies, Go's x/net/proxy handles remote SOCKS5 hostname resolution directly.
+	if proxyURL == nil || !strings.HasPrefix(strings.ToLower(proxyURL.Scheme), "socks") {
+		dialCtx = newCachingDialContext(baseDialer)
+	}
+
 	transport := &http.Transport{
-		Proxy: proxyFunc,
-		DialContext: (&net.Dialer{
-			Timeout:   10 * time.Second,
-			KeepAlive: 15 * time.Second,
-		}).DialContext,
+		Proxy:                 proxyFunc,
+		DialContext:           dialCtx,
 		ForceAttemptHTTP2:     false,
 		MaxIdleConns:          256,
-		MaxIdleConnsPerHost:   32,
-		MaxConnsPerHost:       64,
-		IdleConnTimeout:       30 * time.Second,
+		MaxIdleConnsPerHost:   64,
+		MaxConnsPerHost:       128,
+		IdleConnTimeout:       60 * time.Second,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ResponseHeaderTimeout: 20 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
+		WriteBufferSize:       32 * 1024,
+		ReadBufferSize:        64 * 1024,
 	}
 
 	return &http.Client{
@@ -587,19 +670,25 @@ func (c *Config) doRequestWithProxyRetry(client *http.Client, req *http.Request)
 	}
 
 	if err != nil && isTransientNetworkOrProxyErr(err) {
+		proxyFailure := isProxyError(err)
 		for attempt := 1; attempt <= 2; attempt++ {
 			if resp != nil && resp.Body != nil {
 				resp.Body.Close()
 			}
-			// Close idle connections to flush dead or rate-limited SOCKS sockets from the pool
-			if t, ok := client.Transport.(*http.Transport); ok {
-				t.CloseIdleConnections()
+			// Only flush the global idle pool when the local SOCKS/HTTP proxy itself failed;
+			// avoid tearing down healthy Keep-Alive sockets of other active streams on isolated upstream blips.
+			if proxyFailure {
+				if t, ok := client.Transport.(*http.Transport); ok {
+					t.CloseIdleConnections()
+				}
 			}
 			backoff := time.Duration(attempt*300) * time.Millisecond
 			log.Printf("[iptv-proxy] Transient proxy/network glitch on %s (attempt %d/2: %v); auto-retrying in %v...", req.URL.Host, attempt, err, backoff)
 			time.Sleep(backoff)
 
 			retryReq := req.Clone(req.Context())
+			// Force a fresh TCP connection for this specific retry without dropping other streams' idle sockets
+			retryReq.Close = !proxyFailure
 			if req.GetBody != nil {
 				if body, bErr := req.GetBody(); bErr == nil {
 					retryReq.Body = body

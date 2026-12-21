@@ -43,14 +43,34 @@ type AdminCredentials struct {
 }
 
 func (c *Config) getAdminCredentials() AdminCredentials {
-	if c.adminAuthPath != "" {
-		if data, err := ioutil.ReadFile(c.adminAuthPath); err == nil {
-			var creds AdminCredentials
-			if json.Unmarshal(data, &creds) == nil && creds.Username != "" && creds.Password != "" {
-				return creds
+	c.adminAuthMu.RLock()
+	if c.adminAuthLoaded && c.adminAuthCached != nil {
+		creds := *c.adminAuthCached
+		c.adminAuthMu.RUnlock()
+		return creds
+	}
+	loaded := c.adminAuthLoaded
+	c.adminAuthMu.RUnlock()
+
+	if !loaded && c.adminAuthPath != "" {
+		c.adminAuthMu.Lock()
+		if !c.adminAuthLoaded {
+			c.adminAuthLoaded = true
+			if data, err := ioutil.ReadFile(c.adminAuthPath); err == nil {
+				var parsed AdminCredentials
+				if json.Unmarshal(data, &parsed) == nil && parsed.Username != "" && parsed.Password != "" {
+					c.adminAuthCached = &parsed
+				}
 			}
 		}
+		if c.adminAuthCached != nil {
+			creds := *c.adminAuthCached
+			c.adminAuthMu.Unlock()
+			return creds
+		}
+		c.adminAuthMu.Unlock()
 	}
+
 	user := c.User.String()
 	pass := c.Password.String()
 	if user == "" {
@@ -3868,6 +3888,12 @@ func (c *Config) adminSaveAdminAuth(ctx *gin.Context) {
 		return
 	}
 
+	c.adminAuthMu.Lock()
+	cached := creds
+	c.adminAuthCached = &cached
+	c.adminAuthLoaded = true
+	c.adminAuthMu.Unlock()
+
 	ctx.JSON(http.StatusOK, gin.H{
 		"success":  true,
 		"username": creds.Username,
@@ -3922,7 +3948,10 @@ func (c *Config) adminGetLogs(ctx *gin.Context) {
 	}
 
 	// Fallback to internal in-memory ring buffer
-	lines := globalLogBuffer.GetTail(tail)
+	lines := c.sysLogBuffer.TailLines(tail)
+	if lines == nil {
+		lines = []string{}
+	}
 	ctx.JSON(http.StatusOK, gin.H{
 		"source": "memory",
 		"tail":   tail,

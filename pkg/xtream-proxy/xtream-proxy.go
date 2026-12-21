@@ -75,8 +75,12 @@ type Client struct {
 	*xtream.XtreamClient
 	seriesCacheMu      sync.RWMutex
 	seriesCache        seriesCacheEntry
+	rawAllSeriesMu     sync.RWMutex
+	rawAllSeries       seriesCacheEntry
+	rawAllSeriesFetch  sync.Mutex
 	seriesCatCacheMu   sync.RWMutex
 	seriesCatCache     seriesCatCacheEntry
+	seriesCatFetchMu   sync.Mutex
 	vodCatCacheMu      sync.RWMutex
 	vodCatCache        catCacheEntry
 	liveCatCacheMu     sync.RWMutex
@@ -86,6 +90,9 @@ type Client struct {
 	liveStreamsCacheMu sync.RWMutex
 	liveStreamsCache   liveStreamsCacheEntry
 	liveStreamsFetchMu sync.Mutex
+	vodStreamsCacheMu  sync.RWMutex
+	vodStreamsCache    liveStreamsCacheEntry
+	vodStreamsFetchMu  sync.Mutex
 }
 
 // ClearCategoryCache flushes cached categories and series
@@ -106,9 +113,147 @@ func (c *Client) ClearCategoryCache() {
 	c.seriesCache = seriesCacheEntry{}
 	c.seriesCacheMu.Unlock()
 
+	c.rawAllSeriesMu.Lock()
+	c.rawAllSeries = seriesCacheEntry{}
+	c.rawAllSeriesMu.Unlock()
+
 	c.liveStreamsCacheMu.Lock()
 	c.liveStreamsCache = liveStreamsCacheEntry{}
 	c.liveStreamsCacheMu.Unlock()
+
+	c.vodStreamsCacheMu.Lock()
+	c.vodStreamsCache = liveStreamsCacheEntry{}
+	c.vodStreamsCacheMu.Unlock()
+}
+
+// GetCachedVodCategories returns cached upstream VOD categories without applying Filters.
+func (c *Client) GetCachedVodCategories() ([]xtream.Category, error) {
+	return c.getCachedVodCategories()
+}
+
+// GetCachedSeriesCategories returns cached upstream Series categories without applying Filters.
+func (c *Client) GetCachedSeriesCategories() ([]xtream.Category, error) {
+	c.seriesCatCacheMu.RLock()
+	if len(c.seriesCatCache.categories) > 0 && time.Now().Before(c.seriesCatCache.expiresAt) {
+		cats := c.seriesCatCache.categories
+		c.seriesCatCacheMu.RUnlock()
+		return cats, nil
+	}
+	c.seriesCatCacheMu.RUnlock()
+
+	c.seriesCatFetchMu.Lock()
+	defer c.seriesCatFetchMu.Unlock()
+
+	c.seriesCatCacheMu.RLock()
+	if len(c.seriesCatCache.categories) > 0 && time.Now().Before(c.seriesCatCache.expiresAt) {
+		cats := c.seriesCatCache.categories
+		c.seriesCatCacheMu.RUnlock()
+		return cats, nil
+	}
+	c.seriesCatCacheMu.RUnlock()
+
+	var cats []xtream.Category
+	var err error
+	for attempt := 1; attempt <= 3; attempt++ {
+		cats, err = c.GetSeriesCategories()
+		if err == nil && len(cats) > 0 {
+			break
+		}
+		time.Sleep(time.Duration(attempt*200) * time.Millisecond)
+	}
+	if err == nil && len(cats) > 0 {
+		c.seriesCatCacheMu.Lock()
+		c.seriesCatCache = seriesCatCacheEntry{
+			categories: cats,
+			expiresAt:  time.Now().Add(15 * time.Minute),
+		}
+		c.seriesCatCacheMu.Unlock()
+	}
+	return cats, err
+}
+
+// GetCachedAllVodStreams returns all upstream VOD streams, cached for 15 minutes to avoid duplicate bulk fetches.
+func (c *Client) GetCachedAllVodStreams() ([]xtream.Stream, error) {
+	c.vodStreamsCacheMu.RLock()
+	if len(c.vodStreamsCache.streams) > 0 && time.Now().Before(c.vodStreamsCache.expiresAt) {
+		streams := c.vodStreamsCache.streams
+		c.vodStreamsCacheMu.RUnlock()
+		return streams, nil
+	}
+	c.vodStreamsCacheMu.RUnlock()
+
+	c.vodStreamsFetchMu.Lock()
+	defer c.vodStreamsFetchMu.Unlock()
+
+	c.vodStreamsCacheMu.RLock()
+	if len(c.vodStreamsCache.streams) > 0 && time.Now().Before(c.vodStreamsCache.expiresAt) {
+		streams := c.vodStreamsCache.streams
+		c.vodStreamsCacheMu.RUnlock()
+		return streams, nil
+	}
+	stale := c.vodStreamsCache.streams
+	c.vodStreamsCacheMu.RUnlock()
+
+	streams, err := c.GetVideoOnDemandStreams("")
+	if err != nil || len(streams) == 0 {
+		if len(stale) > 0 {
+			return stale, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(streams) > 0 {
+		c.vodStreamsCacheMu.Lock()
+		c.vodStreamsCache = liveStreamsCacheEntry{
+			streams:   streams,
+			expiresAt: time.Now().Add(15 * time.Minute),
+		}
+		c.vodStreamsCacheMu.Unlock()
+	}
+	return streams, nil
+}
+
+// GetCachedAllSeries returns all upstream Series entries (unfiltered), cached for 15 minutes.
+func (c *Client) GetCachedAllSeries() ([]xtream.SeriesInfo, error) {
+	c.rawAllSeriesMu.RLock()
+	if len(c.rawAllSeries.series) > 0 && time.Now().Before(c.rawAllSeries.expiresAt) {
+		s := c.rawAllSeries.series
+		c.rawAllSeriesMu.RUnlock()
+		return s, nil
+	}
+	c.rawAllSeriesMu.RUnlock()
+
+	c.rawAllSeriesFetch.Lock()
+	defer c.rawAllSeriesFetch.Unlock()
+
+	c.rawAllSeriesMu.RLock()
+	if len(c.rawAllSeries.series) > 0 && time.Now().Before(c.rawAllSeries.expiresAt) {
+		s := c.rawAllSeries.series
+		c.rawAllSeriesMu.RUnlock()
+		return s, nil
+	}
+	stale := c.rawAllSeries.series
+	c.rawAllSeriesMu.RUnlock()
+
+	seriesList, err := c.GetSeries("")
+	if err != nil || len(seriesList) == 0 {
+		if len(stale) > 0 {
+			return stale, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(seriesList) > 0 {
+		c.rawAllSeriesMu.Lock()
+		c.rawAllSeries = seriesCacheEntry{
+			series:    seriesList,
+			expiresAt: time.Now().Add(15 * time.Minute),
+		}
+		c.rawAllSeriesMu.Unlock()
+	}
+	return seriesList, nil
 }
 
 // GetCachedAllLiveStreams returns all upstream live streams, cached to avoid duplicate full-list fetches.
@@ -470,7 +615,13 @@ func (c *Client) Action(config *config.ProxyConfig, action string, q url.Values)
 			}
 		}
 
-		streams, err2 := c.GetVideoOnDemandStreams(categoryID)
+		var streams []xtream.Stream
+		var err2 error
+		if categoryID == "" {
+			streams, err2 = c.GetCachedAllVodStreams()
+		} else {
+			streams, err2 = c.GetVideoOnDemandStreams(categoryID)
+		}
 		if err2 == nil {
 			if hasFilter && categoryID == "" {
 				filtered := make([]xtream.Stream, 0, len(streams))
@@ -602,14 +753,14 @@ func (c *Client) Action(config *config.ProxyConfig, action string, q url.Values)
 			}
 			c.seriesCacheMu.RUnlock()
 
-			// 1. First attempt: Try getting all series in a single bulk request
+			// 1. First attempt: Try getting all series in a single bulk request (cached)
 			log.Printf("[xtream-proxy] No category specified, attempting single bulk get_series call...")
-			bulkSeries, bulkErr := c.GetSeries("")
+			bulkSeries, bulkErr := c.GetCachedAllSeries()
 			if bulkErr == nil && len(bulkSeries) > 0 {
 				log.Printf("[xtream-proxy] Bulk get_series succeeded: %d series returned", len(bulkSeries))
 				// Filter bulk series by allowed categories if filtering is configured
 				filteredSeries := bulkSeries
-				cats, catErr := c.GetSeriesCategories()
+				cats, catErr := c.GetCachedSeriesCategories()
 				if catErr == nil && len(cats) > 0 {
 					allowedCatIDs := make(map[int]bool)
 					hasFilter := false
@@ -727,7 +878,7 @@ func (c *Client) Action(config *config.ProxyConfig, action string, q url.Values)
 		} else {
 			// Category specified, verify if allowed before fetching
 			log.Printf("[xtream-proxy] Getting series for specific category: %s", categoryID)
-			cats, _ := c.GetSeriesCategories()
+			cats, _ := c.GetCachedSeriesCategories()
 			if len(cats) > 0 {
 				catInt, convErr := strconv.Atoi(categoryID)
 				if convErr == nil {

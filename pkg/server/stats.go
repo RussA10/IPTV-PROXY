@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"io"
 	"log"
 	"os"
@@ -26,7 +27,7 @@ type SystemLogBuffer struct {
 	entries []SystemLogEntry
 	head    int
 	count   int
-	partial string
+	partial []byte
 }
 
 // NewSystemLogBuffer creates a ring buffer and tees standard log output into it.
@@ -38,33 +39,38 @@ func NewSystemLogBuffer() *SystemLogBuffer {
 	return lb
 }
 
-// Write implements io.Writer for log output capture.
+// Write implements io.Writer for log output capture without repeated string concatenation allocations.
 func (lb *SystemLogBuffer) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
 	lb.mu.Lock()
 	defer lb.mu.Unlock()
 
-	lb.partial += string(p)
+	lb.partial = append(lb.partial, p...)
+	nowTS := ""
 	for {
-		idx := strings.IndexByte(lb.partial, '\n')
+		idx := bytes.IndexByte(lb.partial, '\n')
 		if idx < 0 {
 			break
 		}
-		line := strings.TrimSpace(lb.partial[:idx])
-		lb.partial = lb.partial[idx+1:]
-		if line == "" {
+		rawLine := bytes.TrimSpace(lb.partial[:idx])
+		// Compact partial buffer if drained
+		if idx+1 >= len(lb.partial) {
+			lb.partial = lb.partial[:0]
+		} else {
+			lb.partial = lb.partial[idx+1:]
+		}
+		if len(rawLine) == 0 {
 			continue
 		}
-		level := "INFO"
-		upper := strings.ToUpper(line)
-		if strings.Contains(upper, "ERROR") || strings.Contains(upper, "FATAL") || strings.Contains(upper, "FAILED") ||
-			strings.Contains(line, "[GIN] 5") {
-			level = "ERROR"
-		} else if strings.Contains(upper, "WARN") || strings.Contains(upper, "TIMEOUT") || strings.Contains(upper, "SLOW") ||
-			strings.Contains(line, "[GIN] 4") {
-			level = "WARN"
+		line := string(rawLine)
+		level := classifyLogLevel(line)
+		if nowTS == "" {
+			nowTS = time.Now().UTC().Format(time.RFC3339)
 		}
 		entry := SystemLogEntry{
-			Timestamp: time.Now().UTC().Format(time.RFC3339),
+			Timestamp: nowTS,
 			Level:     level,
 			Message:   line,
 		}
@@ -77,7 +83,70 @@ func (lb *SystemLogBuffer) Write(p []byte) (int, error) {
 			lb.count++
 		}
 	}
+	if len(lb.partial) == 0 && cap(lb.partial) > 16*1024 {
+		lb.partial = nil
+	}
 	return len(p), nil
+}
+
+func classifyLogLevel(line string) string {
+	if strings.Contains(line, "[GIN] 5") ||
+		containsFoldASCII(line, "ERROR") ||
+		containsFoldASCII(line, "FATAL") ||
+		containsFoldASCII(line, "FAILED") {
+		return "ERROR"
+	}
+	if strings.Contains(line, "[GIN] 4") ||
+		containsFoldASCII(line, "WARN") ||
+		containsFoldASCII(line, "TIMEOUT") ||
+		containsFoldASCII(line, "SLOW") {
+		return "WARN"
+	}
+	return "INFO"
+}
+
+func containsFoldASCII(s, needleUpper string) bool {
+	nLen := len(needleUpper)
+	if len(s) < nLen {
+		return false
+	}
+	firstLo := needleUpper[0] + ('a' - 'A')
+	firstUp := needleUpper[0]
+	limit := len(s) - nLen
+	for i := 0; i <= limit; i++ {
+		c := s[i]
+		if c != firstUp && c != firstLo {
+			continue
+		}
+		match := true
+		for j := 1; j < nLen; j++ {
+			sc := s[i+j]
+			if sc >= 'a' && sc <= 'z' {
+				sc -= 'a' - 'A'
+			}
+			if sc != needleUpper[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
+}
+
+// TailLines returns the last N raw log message lines in chronological order.
+func (lb *SystemLogBuffer) TailLines(n int) []string {
+	if lb == nil {
+		return nil
+	}
+	entries := lb.Tail(n, "ALL")
+	lines := make([]string, len(entries))
+	for i, e := range entries {
+		lines[i] = e.Message
+	}
+	return lines
 }
 
 // Tail returns the last N entries optionally filtered by level.

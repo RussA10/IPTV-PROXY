@@ -84,11 +84,13 @@ type FilterData struct {
 
 type Filters struct {
 	sync.RWMutex
-	Data        FilterData
-	Path        string
-	upperLive   []string
-	upperVOD    []string
-	upperSeries []string
+	Data               FilterData
+	Path               string
+	upperLive          []string
+	upperVOD           []string
+	upperSeries        []string
+	excludedMusicIndex map[string]bool
+	customMusicByID    map[string]CustomMusicChannel
 }
 
 func toUpperSlice(src []string) []string {
@@ -106,6 +108,28 @@ func (f *Filters) rebuildUpperCacheUnlocked() {
 	f.upperLive = toUpperSlice(f.Data.AllowedLiveCategories)
 	f.upperVOD = toUpperSlice(f.Data.AllowedVODCategories)
 	f.upperSeries = toUpperSlice(f.Data.AllowedSeriesCategories)
+
+	if len(f.Data.ExcludedMusicChannels) > 0 {
+		f.excludedMusicIndex = make(map[string]bool, len(f.Data.ExcludedMusicChannels))
+		for _, ex := range f.Data.ExcludedMusicChannels {
+			if id := strings.TrimSpace(ex); id != "" {
+				f.excludedMusicIndex[id] = true
+			}
+		}
+	} else {
+		f.excludedMusicIndex = nil
+	}
+
+	if len(f.Data.CustomMusicChannels) > 0 {
+		f.customMusicByID = make(map[string]CustomMusicChannel, len(f.Data.CustomMusicChannels))
+		for _, ch := range f.Data.CustomMusicChannels {
+			if id := strings.TrimSpace(ch.ID); id != "" {
+				f.customMusicByID[id] = ch
+			}
+		}
+	} else {
+		f.customMusicByID = nil
+	}
 }
 
 func NewFilters(path string) *Filters {
@@ -212,6 +236,9 @@ func (f *Filters) IsMusicChannelExcluded(streamID string) bool {
 	}
 	f.RLock()
 	defer f.RUnlock()
+	if f.excludedMusicIndex != nil {
+		return f.excludedMusicIndex[id]
+	}
 	for _, ex := range f.Data.ExcludedMusicChannels {
 		if strings.TrimSpace(ex) == id {
 			return true
@@ -227,12 +254,19 @@ func (f *Filters) ExcludeMusicChannel(streamID string) error {
 	}
 	f.Lock()
 	defer f.Unlock()
+	if f.excludedMusicIndex != nil && f.excludedMusicIndex[id] {
+		return nil
+	}
 	for _, ex := range f.Data.ExcludedMusicChannels {
 		if strings.TrimSpace(ex) == id {
 			return nil
 		}
 	}
 	f.Data.ExcludedMusicChannels = append(f.Data.ExcludedMusicChannels, id)
+	if f.excludedMusicIndex == nil {
+		f.excludedMusicIndex = make(map[string]bool)
+	}
+	f.excludedMusicIndex[id] = true
 	return f.saveUnlocked()
 }
 
@@ -249,6 +283,10 @@ func (f *Filters) GetCustomMusicChannelByID(streamID string) (CustomMusicChannel
 	}
 	f.RLock()
 	defer f.RUnlock()
+	if f.customMusicByID != nil {
+		ch, ok := f.customMusicByID[id]
+		return ch, ok
+	}
 	for _, ch := range f.Data.CustomMusicChannels {
 		if strings.TrimSpace(ch.ID) == id {
 			return ch, true
@@ -326,6 +364,7 @@ func (f *Filters) AddCustomChannelsToSection(channels []CustomMusicChannel, sect
 		TotalCount: added,
 	}
 	f.Data.CustomImportBatches = append([]CustomImportBatch{batch}, f.Data.CustomImportBatches...)
+	f.rebuildUpperCacheUnlocked()
 
 	if err := f.saveUnlocked(); err != nil {
 		return CustomImportBatch{}, 0, len(f.Data.CustomMusicChannels), err
@@ -451,6 +490,7 @@ func (f *Filters) DeleteCustomSection(section string) (int, error) {
 	}
 	f.Data.CustomMusicChannels = kept
 	f.Data.CustomImportBatches = keptBatches
+	f.rebuildUpperCacheUnlocked()
 	return removed, f.saveUnlocked()
 }
 
@@ -483,6 +523,7 @@ func (f *Filters) DeleteCustomBatch(batchID string) (int, error) {
 	}
 	f.Data.CustomMusicChannels = kept
 	f.Data.CustomImportBatches = keptBatches
+	f.rebuildUpperCacheUnlocked()
 	return removed, f.saveUnlocked()
 }
 
@@ -504,6 +545,7 @@ func (f *Filters) UpdateCustomChannelStatuses(statuses map[string]string, checke
 	if !changed {
 		return nil
 	}
+	f.rebuildUpperCacheUnlocked()
 	return f.saveUnlocked()
 }
 
@@ -528,6 +570,7 @@ func (f *Filters) RemoveCustomMusicChannel(streamID string) (bool, error) {
 		return false, nil
 	}
 	f.Data.CustomMusicChannels = filtered
+	f.rebuildUpperCacheUnlocked()
 	return true, f.saveUnlocked()
 }
 
@@ -539,6 +582,7 @@ func (f *Filters) ClearCustomMusicChannels() error {
 	}
 	f.Data.CustomMusicChannels = nil
 	f.Data.CustomImportBatches = nil
+	f.customMusicByID = nil
 	return f.saveUnlocked()
 }
 

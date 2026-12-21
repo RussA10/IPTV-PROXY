@@ -3196,6 +3196,10 @@ func writeXMLEscaped(buf *bytes.Buffer, s string) {
 	if s == "" {
 		return
 	}
+	if !strings.ContainsAny(s, `&<>'"`+"\t\n\r") {
+		buf.WriteString(s)
+		return
+	}
 	_ = xml.EscapeText(buf, []byte(s))
 }
 

@@ -1,25 +1,80 @@
 package server
 
 import (
+	"bytes"
+	"compress/gzip"
 	"container/list"
 	"context"
+	"io"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"github.com/gin-gonic/gin"
 )
 
 type cachedResponse struct {
-	key         string
-	payload     []byte
-	contentType string
-	storedAt    time.Time
-	sizeBytes   int64
+	key          string
+	payload      []byte
+	gzipPayload  []byte
+	contentType  string
+	storedAt     time.Time
+	sizeBytes    int64
+	lastAccessed atomic.Int64
 }
 
-// responseCache provides a thread-safe, byte-bounded LRU cache with TTL expiration.
+func compressCachePayload(payload []byte) []byte {
+	if len(payload) < 512 {
+		return nil
+	}
+	var buf bytes.Buffer
+	buf.Grow(len(payload) / 4)
+	gz := gzipWriterPool.Get().(*gzip.Writer)
+	gz.Reset(&buf)
+	_, errW := gz.Write(payload)
+	errC := gz.Close()
+	gz.Reset(io.Discard)
+	gzipWriterPool.Put(gz)
+	if errW != nil || errC != nil || buf.Len() == 0 || buf.Len() >= len(payload) {
+		return nil
+	}
+	out := make([]byte, buf.Len())
+	copy(out, buf.Bytes())
+	return out
+}
+
+// writeCachedHTTPResponse serves a cachedResponse using pre-compressed gzip bytes when supported by the client,
+// bypassing on-the-fly gzip re-compression completely (zero CPU, zero heap allocation).
+func writeCachedHTTPResponse(ctx *gin.Context, status int, entry cachedResponse) {
+	if len(entry.gzipPayload) > 0 &&
+		ctx.Request.Method != http.MethodHead &&
+		strings.Contains(ctx.GetHeader("Accept-Encoding"), "gzip") {
+		rawWriter := ctx.Writer
+		if gw, ok := rawWriter.(*ginGzipWriter); ok {
+			rawWriter = gw.ResponseWriter
+			gw.wroteHeader = true
+		}
+		h := rawWriter.Header()
+		if entry.contentType != "" {
+			h.Set("Content-Type", entry.contentType)
+		}
+		h.Set("Content-Encoding", "gzip")
+		h.Add("Vary", "Accept-Encoding")
+		h.Set("Content-Length", strconv.Itoa(len(entry.gzipPayload)))
+		rawWriter.WriteHeader(status)
+		_, _ = rawWriter.Write(entry.gzipPayload)
+		return
+	}
+	ctx.Data(status, entry.contentType, entry.payload)
+}
+
+// responseCache provides a thread-safe, byte-bounded cache with concurrent RLock reads and TTL expiration.
 type responseCache struct {
 	ttl          time.Duration
 	maxBytes     int64
@@ -50,22 +105,26 @@ func (c *responseCache) Get(key string) (cachedResponse, bool, bool) {
 		return cachedResponse{}, false, false
 	}
 
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
+	c.mu.RLock()
 	elem, ok := c.entries[key]
 	if !ok {
+		c.mu.RUnlock()
 		return cachedResponse{}, false, false
 	}
-
 	entry := elem.Value.(*cachedResponse)
-	isExpired := time.Since(entry.storedAt) > c.ttl
+	entry.lastAccessed.Store(time.Now().UnixNano())
+	out := cachedResponse{
+		key:         entry.key,
+		payload:     entry.payload,
+		gzipPayload: entry.gzipPayload,
+		contentType: entry.contentType,
+		storedAt:    entry.storedAt,
+		sizeBytes:   entry.sizeBytes,
+	}
+	c.mu.RUnlock()
 
-	// Move to front (most recently used)
-	c.evictList.MoveToFront(elem)
-
-	// Return a copy of entry data
-	return *entry, true, isExpired
+	isExpired := time.Since(out.storedAt) > c.ttl
+	return out, true, isExpired
 }
 
 func (c *responseCache) Set(key string, payload []byte, contentType string) {
@@ -73,13 +132,17 @@ func (c *responseCache) Set(key string, payload []byte, contentType string) {
 		return
 	}
 
-	entrySize := int64(len(payload) + len(key) + len(contentType) + 64)
+	buf := make([]byte, len(payload))
+	copy(buf, payload)
+	gzBuf := compressCachePayload(buf)
+
+	entrySize := int64(len(buf) + len(gzBuf) + len(key) + len(contentType) + 64)
 	if entrySize > c.maxBytes {
 		return // Entry larger than whole cache budget
 	}
 
-	buf := make([]byte, len(payload))
-	copy(buf, payload)
+	now := time.Now()
+	nowNano := now.UnixNano()
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -89,33 +152,57 @@ func (c *responseCache) Set(key string, payload []byte, contentType string) {
 		oldEntry := elem.Value.(*cachedResponse)
 		c.currentBytes += entrySize - oldEntry.sizeBytes
 		oldEntry.payload = buf
+		oldEntry.gzipPayload = gzBuf
 		oldEntry.contentType = contentType
-		oldEntry.storedAt = time.Now()
+		oldEntry.storedAt = now
 		oldEntry.sizeBytes = entrySize
+		oldEntry.lastAccessed.Store(nowNano)
 	} else {
 		entry := &cachedResponse{
 			key:         key,
 			payload:     buf,
+			gzipPayload: gzBuf,
 			contentType: contentType,
-			storedAt:    time.Now(),
+			storedAt:    now,
 			sizeBytes:   entrySize,
 		}
+		entry.lastAccessed.Store(nowNano)
 		elem := c.evictList.PushFront(entry)
 		c.entries[key] = elem
 		c.currentBytes += entrySize
 	}
 
-	// Evict LRU entries if exceeding budget
+	// Evict least-recently accessed entries if exceeding budget
 	for c.currentBytes > c.maxBytes && c.evictList.Len() > 0 {
-		oldest := c.evictList.Back()
-		if oldest == nil {
+		victim := selectLRUVictim(c.evictList)
+		if victim == nil {
 			break
 		}
-		c.evictList.Remove(oldest)
-		e := oldest.Value.(*cachedResponse)
+		c.evictList.Remove(victim)
+		e := victim.Value.(*cachedResponse)
 		delete(c.entries, e.key)
 		c.currentBytes -= e.sizeBytes
 	}
+}
+
+func selectLRUVictim(l *list.List) *list.Element {
+	back := l.Back()
+	if back == nil {
+		return nil
+	}
+	victim := back
+	oldestAccess := back.Value.(*cachedResponse).lastAccessed.Load()
+	// Sample up to 8 tail entries to account for lock-free RLock access updates
+	cur := back.Prev()
+	for i := 0; i < 7 && cur != nil; i++ {
+		ts := cur.Value.(*cachedResponse).lastAccessed.Load()
+		if ts < oldestAccess {
+			oldestAccess = ts
+			victim = cur
+		}
+		cur = cur.Prev()
+	}
+	return victim
 }
 
 func (c *responseCache) Clear() {
@@ -278,23 +365,23 @@ func (c *chunkCache) Get(key string) ([]byte, string, bool) {
 	if c == nil {
 		return nil, "", false
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
+	c.mu.RLock()
 	elem, ok := c.entries[key]
 	if !ok {
+		c.mu.RUnlock()
 		return nil, "", false
 	}
 	entry := elem.Value.(*cachedResponse)
 	if time.Since(entry.storedAt) > c.ttl {
-		c.evictList.Remove(elem)
-		delete(c.entries, key)
-		c.currentBytes -= entry.sizeBytes
+		c.mu.RUnlock()
 		return nil, "", false
 	}
+	entry.lastAccessed.Store(time.Now().UnixNano())
+	payload := entry.payload
+	cType := entry.contentType
+	c.mu.RUnlock()
 
-	c.evictList.MoveToFront(elem)
-	return entry.payload, entry.contentType, true
+	return payload, cType, true
 }
 
 func (c *chunkCache) Set(key string, payload []byte, contentType string) {
@@ -309,6 +396,8 @@ func (c *chunkCache) Set(key string, payload []byte, contentType string) {
 
 	buf := make([]byte, len(payload))
 	copy(buf, payload)
+	now := time.Now()
+	nowNano := now.UnixNano()
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -319,16 +408,18 @@ func (c *chunkCache) Set(key string, payload []byte, contentType string) {
 		c.currentBytes += entrySize - entry.sizeBytes
 		entry.payload = buf
 		entry.contentType = contentType
-		entry.storedAt = time.Now()
+		entry.storedAt = now
 		entry.sizeBytes = entrySize
+		entry.lastAccessed.Store(nowNano)
 	} else {
 		entry := &cachedResponse{
 			key:         key,
 			payload:     buf,
 			contentType: contentType,
-			storedAt:    time.Now(),
+			storedAt:    now,
 			sizeBytes:   entrySize,
 		}
+		entry.lastAccessed.Store(nowNano)
 		elem := c.evictList.PushFront(entry)
 		c.entries[key] = elem
 		c.currentBytes += entrySize
@@ -336,7 +427,7 @@ func (c *chunkCache) Set(key string, payload []byte, contentType string) {
 
 	// Evict LRU entries if exceeding budget
 	for c.currentBytes > c.maxBytes && c.evictList.Len() > 0 {
-		oldest := c.evictList.Back()
+		oldest := selectLRUVictim(c.evictList)
 		if oldest == nil {
 			break
 		}

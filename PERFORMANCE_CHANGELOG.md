@@ -1,3 +1,43 @@
+# Speed Optimizations Changelog — v2.03-fast (2026-12-21)
+
+## Résumé des changements appliqués
+
+### 1. Caches RAM `RLock()` & Pré-compression Gzip ([pkg/server/cache.go](pkg/server/cache.go))
+- `responseCache.Get` et `chunkCache.Get` : remplacement du `Lock()` exclusif par un **`RLock()`** concurrent avec horodatage `atomic.Int64` et sélection LRU échantillonnée (`selectLRUVictim`).
+- `responseCache.Set` : pré-compression Gzip unique en arrière-plan lors de l'insertion (`compressCachePayload`), servie directement par `writeCachedHTTPResponse` (**0 % CPU et 0 allocation** sur les *cache hits* JSON/XML).
+
+### 2. Accélération de `player_api.php`, `xmltv.php`, M3U & Watchlist ([pkg/server/xtreamHandles.go](pkg/server/xtreamHandles.go), [pkg/xtream-proxy/xtream-proxy.go](pkg/xtream-proxy/xtream-proxy.go), [pkg/server/server.go](pkg/server/server.go))
+- Adoption de `goccy/go-json` et conversion directe des structs typées (`convertTypedStreamsResponse`, `xtreamStreamToMap`, `xtreamSeriesToMap`, `[]xtream.Category`) pour éliminer les doubles/triples `Marshal -> Unmarshal` JSON.
+- Suppression du téléchargement inutile de `client.GetXMLTV()` lorsque `epgEnricher` est actif (`EnrichXMLTV` n'utilisait pas `rawXML`).
+- Ajout de caches bulk en mémoire (15 min) pour VOD (`GetCachedAllVodStreams`), Séries (`GetCachedAllSeries`) et catégories Séries (`GetCachedSeriesCategories`) : génération M3U et Watchlist en 3 lectures RAM au lieu de centaines d'appels HTTP par catégorie.
+- Réécriture M3U accélérée via `urlRewriteContext` + `strings.Replacer` pré-calculé hors boucle et retrait du `into.Sync()` bloquant.
+- Fast-path XMLTV dans `writeXMLEscaped` ([pkg/server/epg_enricher.go](pkg/server/epg_enricher.go)) sans `xml.EscapeText` lorsqu'il n'y a pas de caractères spéciaux.
+
+### 3. Streaming Direct/HLS, Cache DNS & Pool HTTP ([pkg/server/handlers.go](pkg/server/handlers.go), [pkg/server/server.go](pkg/server/server.go), [pkg/server/xtreamHandles.go](pkg/server/xtreamHandles.go))
+- Streaming HLS direct dès le premier octet (plus de `ioutil.ReadAll` bloquant sur les segments `.ts` redirigés) tout en alimentant `chunkCache` à la volée.
+- Coalescing des `Flush()` en Direct 1:1 : flush immédiat sur le premier paquet (TTFF instantané au zapping), puis par paliers de `64 Ko` ou `100 ms`.
+- Cache DNS en mémoire (`TTL 5 min`) sur le `DialContext` direct + pool HTTP élargi (`MaxIdleConnsPerHost: 64`, `MaxConnsPerHost: 128`, `ReadBufferSize: 64 KiB`).
+- `doRequestWithProxyRetry` ne purge plus le pool Keep-Alive global (`CloseIdleConnections`) lors d'une erreur isolée d'un flux.
+
+### 4. Index `O(1)`, Cache Auth Admin & Logger unifié ([pkg/config/users.go](pkg/config/users.go), [pkg/config/filters.go](pkg/config/filters.go), [pkg/server/admin.go](pkg/server/admin.go), [pkg/server/stats.go](pkg/server/stats.go))
+- Index `map` `O(1)` dans `UserManager` (auth/slots) et `Filters` (exclusions musique & chaînes custom).
+- Cache mémoire de `admin.json` dans `getAdminCredentials()` / `adminSaveAdminAuth()`.
+- Suppression de `globalLogBuffer` redondant au profit d'un unique `SystemLogBuffer` utilisant `bytes.IndexByte` sans concaténation `string` répétée.
+
+### 5. Comment revenir en arrière (Rollback — « v2.03-fast »)
+- **Backup Local (PC) :** `backup/2026-12-21-pre-Speed-Optimizations-pc` (et `backups/2026-12-21-pre-Speed-Optimizations.zip`)
+- **Backup GitHub (`origin`) :** `backup/2026-12-21-pre-Speed-Optimizations`
+
+```powershell
+cd D:\GitHub\IPTV-PROXY
+git fetch origin
+git checkout main
+git reset --hard origin/backup/2026-12-21-pre-Speed-Optimizations
+git push origin main --force-with-lease
+```
+
+---
+
 # Backup Provider & IPTV Server Performance Analyzer Changelog (2026-12-19)
 
 ## 1. Synthèse de l'analyse « IPTV Server Performance Analyzer »

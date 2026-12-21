@@ -18,6 +18,7 @@ iptv/iptv.m3u
 
 # Backup files
 *.bak
+backups/
 
 /.history
 /.lh

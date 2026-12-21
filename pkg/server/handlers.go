@@ -197,6 +197,13 @@ func (c *Config) stream(ctx *gin.Context, oriURL *url.URL) {
 	defer streamBufferPool.Put(bufPtr)
 	ctx.Stream(func(w io.Writer) bool {
 		buf := *bufPtr
+		flusher, hasFlusher := w.(http.Flusher)
+		sentFirstChunk := false
+		unflushedBytes := 0
+		lastFlush := time.Now()
+		const flushByteThreshold = 64 * 1024
+		const flushTimeThreshold = 100 * time.Millisecond
+
 		for {
 			n, rerr := resp.Body.Read(buf)
 			if n > 0 {
@@ -206,11 +213,23 @@ func (c *Config) stream(ctx *gin.Context, oriURL *url.URL) {
 				if _, werr := w.Write(buf[:n]); werr != nil {
 					return false
 				}
-				if flusher, ok := w.(http.Flusher); ok {
-					flusher.Flush()
+				if hasFlusher {
+					unflushedBytes += n
+					now := time.Now()
+					// Flush immediately on the very first packet for instant zapping TTFF,
+					// then coalesce flushes to reduce syscall and chunked-encoding overhead.
+					if !sentFirstChunk || unflushedBytes >= flushByteThreshold || now.Sub(lastFlush) >= flushTimeThreshold {
+						flusher.Flush()
+						sentFirstChunk = true
+						unflushedBytes = 0
+						lastFlush = now
+					}
 				}
 			}
 			if rerr != nil {
+				if hasFlusher && unflushedBytes > 0 {
+					flusher.Flush()
+				}
 				return false
 			}
 		}
