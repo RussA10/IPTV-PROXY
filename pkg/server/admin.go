@@ -114,29 +114,35 @@ func (c *Config) verifyAdminLogin(rawUser, rawPass string) (string, bool) {
 		return "", false
 	}
 
+	passMatches := func(expected string) bool {
+		if subtle.ConstantTimeCompare([]byte(rawPass), []byte(expected)) == 1 {
+			return true
+		}
+		trimmed := strings.TrimSpace(rawPass)
+		return trimmed != "" && subtle.ConstantTimeCompare([]byte(trimmed), []byte(expected)) == 1
+	}
+
 	creds := c.getAdminCredentials()
-	userMatch := subtle.ConstantTimeCompare([]byte(user), []byte(creds.Username)) == 1
-	passMatch := subtle.ConstantTimeCompare([]byte(rawPass), []byte(creds.Password)) == 1 ||
-		subtle.ConstantTimeCompare([]byte(strings.TrimSpace(rawPass)), []byte(creds.Password)) == 1
-	if userMatch && passMatch {
+	if strings.EqualFold(user, creds.Username) && passMatches(creds.Password) {
 		return creds.Username, true
 	}
 
 	// If no dedicated admin.json has been saved yet, allow existing enabled accounts
-	// in users.json (and fallback "admin" if Linux $USER collided with c.User).
+	// in users.json (case-insensitive username) and fallback "admin".
 	if !c.hasSavedAdminAuthFile() {
-		if os.Getenv("ADMIN_USER") == "" && subtle.ConstantTimeCompare([]byte(user), []byte("admin")) == 1 && passMatch {
+		if os.Getenv("ADMIN_USER") == "" && strings.EqualFold(user, "admin") && passMatches(creds.Password) {
 			return "admin", true
 		}
 		if c.userManager != nil {
-			if u, ok := c.userManager.Authenticate(user, rawPass); ok && u.Enabled {
-				return u.Username, true
-			}
-			if trimmed := strings.TrimSpace(rawPass); trimmed != rawPass {
-				if u, ok := c.userManager.Authenticate(user, trimmed); ok && u.Enabled {
-					return u.Username, true
+			c.userManager.RLock()
+			for _, u := range c.userManager.Users {
+				if u.Enabled && strings.EqualFold(u.Username, user) && passMatches(u.Password) {
+					matchedName := u.Username
+					c.userManager.RUnlock()
+					return matchedName, true
 				}
 			}
+			c.userManager.RUnlock()
 		}
 	}
 
@@ -144,8 +150,9 @@ func (c *Config) verifyAdminLogin(rawUser, rawPass string) (string, bool) {
 }
 
 const (
-	adminSessionCookieName = "iptv_admin_session"
-	adminSessionTTL        = 7 * 24 * time.Hour
+	adminSessionCookieName       = "iptv_admin_sid"
+	legacyAdminSessionCookieName = "iptv_admin_session"
+	adminSessionTTL              = 7 * 24 * time.Hour
 )
 
 type adminSessionEntry struct {
@@ -206,6 +213,43 @@ func deleteAdminSession(token string) {
 	adminSessionsMu.Unlock()
 }
 
+func getValidAdminSessionFromRequest(ctx *gin.Context) (string, bool) {
+	for _, ck := range ctx.Request.Cookies() {
+		if ck.Name != adminSessionCookieName && ck.Name != legacyAdminSessionCookieName {
+			continue
+		}
+		val, err := url.QueryUnescape(ck.Value)
+		if err != nil {
+			val = ck.Value
+		}
+		if user, ok := validateAdminSession(val); ok {
+			return user, true
+		}
+	}
+	return "", false
+}
+
+func deleteAdminSessionsFromRequest(ctx *gin.Context) {
+	for _, ck := range ctx.Request.Cookies() {
+		if ck.Name == adminSessionCookieName || ck.Name == legacyAdminSessionCookieName {
+			val, err := url.QueryUnescape(ck.Value)
+			if err != nil {
+				val = ck.Value
+			}
+			deleteAdminSession(val)
+		}
+	}
+}
+
+func clearLegacyAndCurrentAdminCookies(ctx *gin.Context) {
+	ctx.SetSameSite(http.SameSiteLaxMode)
+	for _, name := range []string{adminSessionCookieName, legacyAdminSessionCookieName} {
+		for _, p := range []string{"/", "/admin", "/admin/"} {
+			ctx.SetCookie(name, "", -1, p, "", false, true)
+		}
+	}
+}
+
 func (c *Config) adminRoutes(r *gin.RouterGroup) {
 	// Public login/logout endpoints (do NOT affect TiviMate/Xtream user routes)
 	serveLoginBg := func(ctx *gin.Context) {
@@ -219,15 +263,13 @@ func (c *Config) adminRoutes(r *gin.RouterGroup) {
 	}
 
 	serveLoginPage := func(ctx *gin.Context) {
-		if tok, err := ctx.Cookie(adminSessionCookieName); err == nil {
-			if _, ok := validateAdminSession(tok); ok {
-				target := "/admin/"
-				if !strings.HasPrefix(ctx.Request.URL.Path, "/admin") {
-					target = "/"
-				}
-				ctx.Redirect(http.StatusFound, target)
-				return
+		if _, ok := getValidAdminSessionFromRequest(ctx); ok {
+			target := "/admin/"
+			if !strings.HasPrefix(ctx.Request.URL.Path, "/admin") {
+				target = "/"
 			}
+			ctx.Redirect(http.StatusFound, target)
+			return
 		}
 		raw, err := webFS.ReadFile("web/login.html")
 		if err != nil {
@@ -240,12 +282,19 @@ func (c *Config) adminRoutes(r *gin.RouterGroup) {
 
 	handleLoginPost := func(ctx *gin.Context) {
 		var req struct {
-			Username string `json:"username" form:"username"`
-			Password string `json:"password" form:"password"`
+			Username string `json:"username"`
+			Password string `json:"password"`
 		}
-		if err := ctx.ShouldBind(&req); err != nil {
-			ctx.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request."})
-			return
+		ct := strings.ToLower(ctx.GetHeader("Content-Type"))
+		if strings.Contains(ct, "json") {
+			body, err := ioutil.ReadAll(io.LimitReader(ctx.Request.Body, 16*1024))
+			if err != nil || json.Unmarshal(body, &req) != nil {
+				ctx.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request."})
+				return
+			}
+		} else {
+			req.Username = ctx.PostForm("username")
+			req.Password = ctx.PostForm("password")
 		}
 		authedUser, ok := c.verifyAdminLogin(req.Username, req.Password)
 		if !ok {
@@ -258,18 +307,43 @@ func (c *Config) adminRoutes(r *gin.RouterGroup) {
 			return
 		}
 		ctx.SetSameSite(http.SameSiteLaxMode)
+		// Purge any stale /admin-scoped cookie from older builds so RFC 6265 longest-path ordering never shadows "/"
+		ctx.SetCookie(legacyAdminSessionCookieName, "", -1, "/admin", "", false, true)
+		ctx.SetCookie(legacyAdminSessionCookieName, "", -1, "/", "", false, true)
+		ctx.SetCookie(adminSessionCookieName, "", -1, "/admin", "", false, true)
 		ctx.SetCookie(adminSessionCookieName, token, int(adminSessionTTL.Seconds()), "/", "", false, true)
 		ctx.JSON(http.StatusOK, gin.H{"ok": true})
 	}
 
 	handleLogoutPost := func(ctx *gin.Context) {
-		if tok, err := ctx.Cookie(adminSessionCookieName); err == nil {
-			deleteAdminSession(tok)
-		}
-		ctx.SetSameSite(http.SameSiteLaxMode)
-		ctx.SetCookie(adminSessionCookieName, "", -1, "/", "", false, true)
-		ctx.SetCookie(adminSessionCookieName, "", -1, "/admin", "", false, true)
+		deleteAdminSessionsFromRequest(ctx)
+		clearLegacyAndCurrentAdminCookies(ctx)
 		ctx.JSON(http.StatusOK, gin.H{"ok": true})
+	}
+
+	serveEmbeddedAsset := func(embeddedPath, contentType string) gin.HandlerFunc {
+		return func(ctx *gin.Context) {
+			raw, err := webFS.ReadFile(embeddedPath)
+			if err != nil {
+				ctx.Status(http.StatusNotFound)
+				return
+			}
+			ctx.Header("Cache-Control", "public, max-age=86400")
+			ctx.Data(http.StatusOK, contentType, raw)
+		}
+	}
+
+	serveFaviconICO := serveEmbeddedAsset("web/favicon.ico", "image/x-icon")
+	serveFavicon32 := serveEmbeddedAsset("web/favicon-32.png", "image/png")
+	serveFavicon64 := serveEmbeddedAsset("web/favicon-64.png", "image/png")
+	serveAppleTouchIcon := serveEmbeddedAsset("web/apple-touch-icon.png", "image/png")
+
+	for _, prefix := range []string{"", "/admin"} {
+		r.GET(prefix+"/favicon.ico", serveFaviconICO)
+		r.HEAD(prefix+"/favicon.ico", serveFaviconICO)
+		r.GET(prefix+"/favicon-32.png", serveFavicon32)
+		r.GET(prefix+"/favicon-64.png", serveFavicon64)
+		r.GET(prefix+"/apple-touch-icon.png", serveAppleTouchIcon)
 	}
 
 	r.GET("/admin/login-bg.jpg", serveLoginBg)
@@ -284,15 +358,12 @@ func (c *Config) adminRoutes(r *gin.RouterGroup) {
 	r.POST("/logout", handleLogoutPost)
 
 	admin := r.Group("/admin")
-	admin.Use(gzipMiddleware())
 	admin.Use(func(ctx *gin.Context) {
-		// 1. Check session cookie from /admin/login
-		if tok, err := ctx.Cookie(adminSessionCookieName); err == nil {
-			if user, ok := validateAdminSession(tok); ok {
-				ctx.Set("admin_user", user)
-				ctx.Next()
-				return
-			}
+		// 1. Check session cookies (iterates all matching cookies so stale /admin cookies cannot shadow "/")
+		if user, ok := getValidAdminSessionFromRequest(ctx); ok {
+			ctx.Set("admin_user", user)
+			ctx.Next()
+			return
 		}
 
 		// 2. Fallback: Basic Auth
@@ -312,6 +383,7 @@ func (c *Config) adminRoutes(r *gin.RouterGroup) {
 		ctx.Redirect(http.StatusFound, "/admin/login")
 		ctx.Abort()
 	})
+	admin.Use(gzipMiddleware())
 
 	// Admin Authentication Management
 	admin.GET("/api/admin-auth", c.adminGetAdminAuth)

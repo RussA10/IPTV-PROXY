@@ -27,7 +27,7 @@ type ginGzipWriter struct {
 
 func (w *ginGzipWriter) WriteHeader(code int) {
 	w.statusCode = code
-	if code == http.StatusNoContent || code == http.StatusNotModified || code < 200 {
+	if code == http.StatusNoContent || code == http.StatusNotModified || code < 200 || (code >= 300 && code < 400) {
 		w.wroteHeader = true
 		w.ResponseWriter.WriteHeader(code)
 	}
@@ -51,7 +51,7 @@ func (w *ginGzipWriter) startGzipIfNeeded() bool {
 	if code == 0 {
 		code = w.ResponseWriter.Status()
 	}
-	if code == http.StatusNoContent || code == http.StatusNotModified || (code > 0 && code < 200) {
+	if code == http.StatusNoContent || code == http.StatusNotModified || (code > 0 && code < 200) || (code >= 300 && code < 400) {
 		return false
 	}
 	if w.Header().Get("Content-Encoding") != "" {
