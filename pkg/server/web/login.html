@@ -1,0 +1,1071 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#091119" />
+  <title>IPTV Manager v2.03 — Sign In</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-deep: #081018;
+      --cyan-bright: #5cfff2;
+      --cyan: #29f0e2;
+      --cyan-mid: #12d4cb;
+      --cyan-deep: #06b3be;
+      --text-main: #f4f9fc;
+      --text-sub: #b4c6d4;
+      --text-muted: #7f95a6;
+      --card-top: rgba(21, 35, 49, 0.76);
+      --card-bottom: rgba(11, 19, 29, 0.86);
+      --input-bg: rgba(10, 18, 27, 0.82);
+      --input-border: rgba(145, 178, 196, 0.28);
+      --danger: #ff5e7a;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      min-height: 100%;
+      font-family: "Poppins", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background-color: var(--bg-deep);
+      color: var(--text-main);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      overflow-x: hidden;
+    }
+
+    body {
+      min-height: 100vh;
+      min-height: 100dvh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding:
+        max(24px, env(safe-area-inset-top))
+        max(16px, env(safe-area-inset-right))
+        max(28px, env(safe-area-inset-bottom))
+        max(16px, env(safe-area-inset-left));
+      position: relative;
+    }
+
+    /* Fixed Cinema & Neon Waves Background Layer */
+    .bg-stage {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      background:
+        var(--bg-deep)
+        url('/admin/login-bg.jpg') center center / cover no-repeat;
+      transform: scale(1.02);
+      animation: bgSlowDrift 18s ease-in-out infinite alternate;
+      will-change: transform;
+    }
+
+    @keyframes bgSlowDrift {
+      0% { transform: scale(1.02) translate3d(0, 0, 0); }
+      100% { transform: scale(1.055) translate3d(0, -6px, 0); }
+    }
+
+    /* Ambient lighting & readability vignette */
+    .bg-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      pointer-events: none;
+      background:
+        radial-gradient(ellipse 52% 46% at 50% 24%, rgba(36, 232, 220, 0.13) 0%, transparent 72%),
+        radial-gradient(ellipse 46% 36% at 50% 82%, rgba(12, 198, 208, 0.12) 0%, transparent 70%),
+        radial-gradient(ellipse 85% 80% at 50% 50%, rgba(7, 14, 21, 0.16) 0%, rgba(5, 10, 16, 0.62) 100%);
+    }
+
+    /* Subtle floating light dust particles */
+    .ambient-sparks {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      pointer-events: none;
+      overflow: hidden;
+    }
+
+    .spark {
+      position: absolute;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(92, 255, 242, 0.85) 0%, rgba(41, 240, 226, 0) 72%);
+      opacity: 0;
+      animation: floatSpark 9s ease-in-out infinite;
+    }
+
+    .spark.s1 { width: 6px; height: 6px; left: 22%; top: 68%; animation-delay: 0s; animation-duration: 8.5s; }
+    .spark.s2 { width: 5px; height: 5px; left: 77%; top: 62%; animation-delay: 2.1s; animation-duration: 10s; }
+    .spark.s3 { width: 7px; height: 7px; left: 34%; top: 28%; animation-delay: 4.2s; animation-duration: 9.2s; }
+    .spark.s4 { width: 4px; height: 4px; left: 66%; top: 24%; animation-delay: 1.3s; animation-duration: 7.8s; }
+    .spark.s5 { width: 6px; height: 6px; left: 50%; top: 88%; animation-delay: 3.4s; animation-duration: 11s; }
+
+    @keyframes floatSpark {
+      0% { opacity: 0; transform: translateY(14px) scale(0.7); }
+      40% { opacity: 0.65; }
+      75% { opacity: 0.35; }
+      100% { opacity: 0; transform: translateY(-38px) scale(1.15); }
+    }
+
+    /* Main Shell */
+    .login-shell {
+      position: relative;
+      z-index: 3;
+      width: 100%;
+      max-width: 478px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 22px;
+      animation: shellEntrance 0.7s cubic-bezier(0.2, 0.9, 0.25, 1) both;
+    }
+
+    @keyframes shellEntrance {
+      from { opacity: 0; transform: translateY(20px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* =========================================
+       3D VECTOR LOGO + BRAND HEADER
+       ========================================= */
+    .brand-header {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      user-select: none;
+    }
+
+    .logo-3d-wrap {
+      width: 228px;
+      height: 132px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 2px;
+      position: relative;
+      animation: logoHoverFloat 5.5s ease-in-out infinite;
+    }
+
+    @keyframes logoHoverFloat {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-5px); }
+    }
+
+    .logo-3d-svg {
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+    }
+
+    .play-core-group {
+      transform-origin: 114px 66px;
+      animation: playBreath 3.4s ease-in-out infinite;
+    }
+
+    @keyframes playBreath {
+      0%, 100% { transform: scale(1); filter: brightness(1); }
+      50% { transform: scale(1.045); filter: brightness(1.12); }
+    }
+
+    .orbit-glint {
+      stroke-dasharray: 46 320;
+      stroke-dashoffset: 366;
+      animation: orbitComet 4.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    }
+
+    @keyframes orbitComet {
+      0% { stroke-dashoffset: 366; opacity: 0; }
+      15% { opacity: 0.95; }
+      65% { opacity: 0.95; }
+      85%, 100% { stroke-dashoffset: 0; opacity: 0; }
+    }
+
+    .brand-title-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 11px;
+      margin-top: -2px;
+    }
+
+    .brand-title {
+      font-size: 2.38rem;
+      font-weight: 800;
+      letter-spacing: -0.025em;
+      line-height: 1.08;
+      color: #ffffff;
+      text-shadow: 0 4px 24px rgba(0, 0, 0, 0.55);
+    }
+
+    .brand-title .accent {
+      background: linear-gradient(92deg, #64fff2 0%, #26eadc 52%, #0dc2ce 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      filter: drop-shadow(0 0 18px rgba(41, 240, 226, 0.24));
+    }
+
+    .version-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: #6afff2;
+      padding: 4px 12px;
+      border-radius: 999px;
+      border: 1.5px solid rgba(45, 242, 228, 0.68);
+      background: rgba(14, 48, 56, 0.62);
+      box-shadow:
+        0 0 16px rgba(41, 240, 226, 0.24),
+        inset 0 0 10px rgba(41, 240, 226, 0.12);
+      letter-spacing: 0.02em;
+    }
+
+    .brand-subtitle {
+      margin-top: 7px;
+      font-size: 0.94rem;
+      font-weight: 400;
+      color: var(--text-sub);
+      letter-spacing: 0.01em;
+      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.65);
+    }
+
+    /* =========================================
+       GLASSMORPHIC LOGIN CARD
+       ========================================= */
+    .card-stage {
+      width: 100%;
+      position: relative;
+    }
+
+    /* Ambient cyan floor glow beneath card */
+    .card-stage::after {
+      content: "";
+      position: absolute;
+      bottom: -14px;
+      left: 18%;
+      right: 18%;
+      height: 28px;
+      background: radial-gradient(ellipse at center, rgba(41, 240, 226, 0.36) 0%, transparent 74%);
+      filter: blur(12px);
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .login-card {
+      position: relative;
+      z-index: 2;
+      width: 100%;
+      background: linear-gradient(180deg, var(--card-top) 0%, var(--card-bottom) 100%);
+      border: 1px solid rgba(116, 178, 192, 0.32);
+      border-radius: 24px;
+      padding: 32px 34px 32px;
+      backdrop-filter: blur(22px) saturate(140%);
+      -webkit-backdrop-filter: blur(22px) saturate(140%);
+      box-shadow:
+        0 28px 68px rgba(0, 0, 0, 0.62),
+        0 1px 0 rgba(255, 255, 255, 0.08) inset,
+        0 -1px 0 rgba(41, 240, 226, 0.08) inset;
+      transition: border-color 0.25s ease, box-shadow 0.25s ease;
+    }
+
+    /* Top laser hairline + glowing cyan node */
+    .login-card::before {
+      content: "";
+      position: absolute;
+      top: -1px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 62%;
+      height: 2px;
+      background: linear-gradient(90deg, transparent 0%, rgba(41, 240, 226, 0.95) 50%, transparent 100%);
+      box-shadow: 0 0 16px rgba(41, 240, 226, 0.85);
+    }
+
+    .login-card::after {
+      content: "";
+      position: absolute;
+      top: -4.5px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #9efff7;
+      box-shadow:
+        0 0 10px 2px rgba(92, 255, 242, 0.95),
+        0 0 22px 6px rgba(41, 240, 226, 0.55);
+    }
+
+    .login-card.shake {
+      animation: cardShake 0.42s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+      border-color: rgba(255, 94, 122, 0.68);
+    }
+
+    .login-card.success {
+      border-color: rgba(72, 255, 226, 0.78);
+      box-shadow:
+        0 28px 68px rgba(0, 0, 0, 0.62),
+        0 0 42px rgba(41, 240, 226, 0.25);
+    }
+
+    @keyframes cardShake {
+      10%, 90% { transform: translateX(-2px); }
+      20%, 80% { transform: translateX(4px); }
+      30%, 50%, 70% { transform: translateX(-6px); }
+      40%, 60% { transform: translateX(6px); }
+    }
+
+    /* Card Header */
+    .card-header {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      margin-bottom: 24px;
+    }
+
+    .shield-emblem {
+      width: 58px;
+      height: 60px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 10px;
+      filter: drop-shadow(0 0 16px rgba(41, 240, 226, 0.5));
+      transition: transform 0.3s ease;
+    }
+
+    .login-card.success .shield-emblem {
+      transform: scale(1.08);
+      filter: drop-shadow(0 0 22px rgba(72, 255, 226, 0.85));
+    }
+
+    .card-header h2 {
+      font-size: 1.58rem;
+      font-weight: 700;
+      color: #ffffff;
+      letter-spacing: -0.015em;
+      line-height: 1.2;
+      margin-bottom: 5px;
+    }
+
+    .card-header p {
+      font-size: 0.89rem;
+      font-weight: 400;
+      color: #a5b8c7;
+    }
+
+    /* Error Banner */
+    .error-msg {
+      display: none;
+      align-items: center;
+      gap: 9px;
+      font-size: 0.84rem;
+      font-weight: 500;
+      color: #ffa2b3;
+      background: rgba(255, 74, 108, 0.14);
+      border: 1px solid rgba(255, 94, 122, 0.4);
+      border-radius: 14px;
+      padding: 10px 14px;
+      margin-bottom: 16px;
+    }
+
+    .error-msg.visible {
+      display: flex;
+      animation: errFade 0.22s ease out;
+    }
+
+    /* Pill Inputs */
+    .field-group {
+      position: relative;
+      margin-bottom: 15px;
+    }
+
+    .field-icon {
+      position: absolute;
+      left: 19px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--cyan);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      opacity: 0.9;
+      filter: drop-shadow(0 0 6px rgba(41, 240, 226, 0.4));
+      transition: transform 0.2s ease, opacity 0.2s ease;
+    }
+
+    .field-group:focus-within .field-icon {
+      opacity: 1;
+      transform: translateY(-50%) scale(1.06);
+    }
+
+    .pill-input {
+      width: 100%;
+      height: 52px;
+      padding: 0 50px 0 50px;
+      border-radius: 999px;
+      border: 1px solid var(--input-border);
+      background: var(--input-bg);
+      color: var(--text-main);
+      font-family: inherit;
+      font-size: 0.95rem;
+      font-weight: 400;
+      outline: none;
+      transition: border-color 0.22s ease, box-shadow 0.22s ease, background-color 0.22s ease;
+    }
+
+    .pill-input::placeholder {
+      color: #8499a9;
+    }
+
+    .pill-input:hover {
+      border-color: rgba(162, 198, 216, 0.44);
+    }
+
+    .pill-input:focus {
+      border-color: var(--cyan);
+      background: rgba(8, 16, 25, 0.94);
+      box-shadow:
+        0 0 0 3.5px rgba(41, 240, 226, 0.16),
+        0 0 18px rgba(41, 240, 226, 0.12);
+    }
+
+    /* Prevent bright white/yellow browser autofill background on mobile & desktop */
+    .pill-input:-webkit-autofill,
+    .pill-input:-webkit-autofill:hover,
+    .pill-input:-webkit-autofill:focus {
+      -webkit-text-fill-color: #f4f9fc;
+      -webkit-box-shadow: 0 0 0 1000px #0b141f inset;
+      transition: background-color 9999s ease-in-out 0s;
+      border-color: rgba(41, 240, 226, 0.45);
+    }
+
+    .toggle-password {
+      position: absolute;
+      right: 12px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 36px;
+      height: 36px;
+      border: none;
+      border-radius: 50%;
+      background: transparent;
+      color: #9cb1c0;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: color 0.18s ease, background-color 0.18s ease;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .toggle-password:hover {
+      color: var(--cyan);
+      background: rgba(41, 240, 226, 0.1);
+    }
+
+    .caps-hint {
+      display: none;
+      font-size: 0.75rem;
+      color: #ffd166;
+      padding: 2px 16px 8px;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .caps-hint.visible {
+      display: flex;
+    }
+
+    /* Luminous Cyan Pill Login Button */
+    .btn-login {
+      position: relative;
+      overflow: hidden;
+      width: 100%;
+      height: 54px;
+      margin-top: 8px;
+      border: none;
+      border-radius: 999px;
+      background: linear-gradient(92deg, #42f9e9 0%, #17dfd4 52%, #05bac5 100%);
+      color: #05262a;
+      font-family: inherit;
+      font-size: 1.04rem;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      box-shadow:
+        0 10px 28px rgba(18, 218, 208, 0.42),
+        0 1px 0 rgba(255, 255, 255, 0.55) inset;
+      transition: transform 0.18s ease, box-shadow 0.22s ease, filter 0.22s ease;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    /* Subtle animated light sweep across button */
+    .btn-login::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: -65%;
+      width: 50%;
+      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.36), transparent);
+      transform: skewX(-22deg);
+      transition: left 0.65s ease;
+      pointer-events: none;
+    }
+
+    .btn-login:hover::after {
+      left: 125%;
+    }
+
+    .btn-login:hover {
+      filter: brightness(1.05);
+      transform: translateY(-1px);
+      box-shadow:
+        0 14px 34px rgba(41, 240, 226, 0.55),
+        0 1px 0 rgba(255, 255, 255, 0.65) inset;
+    }
+
+    .btn-login:active {
+      transform: translateY(1px) scale(0.992);
+    }
+
+    .btn-login:disabled {
+      opacity: 0.76;
+      cursor: not-allowed;
+      transform: none;
+    }
+
+    .spinner {
+      width: 19px;
+      height: 19px;
+      border: 2.5px solid rgba(5, 38, 42, 0.26);
+      border-top-color: #05262a;
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+      display: none;
+    }
+
+    .btn-login.loading .spinner { display: inline-block; }
+    .btn-login.loading .login-icon { display: none; }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    /* =========================================
+       RESPONSIVE MOBILE & TABLET TUNING
+       ========================================= */
+    @media (max-width: 560px) {
+      .login-shell {
+        gap: 16px;
+        max-width: 420px;
+      }
+
+      .logo-3d-wrap {
+        width: 184px;
+        height: 108px;
+      }
+
+      .brand-title {
+        font-size: 1.88rem;
+      }
+
+      .version-badge {
+        font-size: 0.74rem;
+        padding: 3px 10px;
+      }
+
+      .brand-subtitle {
+        font-size: 0.81rem;
+        max-width: 310px;
+        line-height: 1.4;
+      }
+
+      .login-card {
+        padding: 26px 20px 24px;
+        border-radius: 22px;
+      }
+
+      .shield-emblem {
+        width: 50px;
+        height: 52px;
+        margin-bottom: 8px;
+      }
+
+      .card-header {
+        margin-bottom: 20px;
+      }
+
+      .card-header h2 {
+        font-size: 1.38rem;
+      }
+
+      .card-header p {
+        font-size: 0.83rem;
+      }
+
+      /* 16px prevents iOS Safari automatic zoom on input tap */
+      .pill-input {
+        height: 50px;
+        font-size: 16px;
+        padding: 0 46px 0 46px;
+      }
+
+      .btn-login {
+        height: 52px;
+        font-size: 1rem;
+      }
+    }
+
+    @media (max-height: 700px) and (orientation: landscape) {
+      body { align-items: flex-start; padding-top: 16px; }
+      .logo-3d-wrap { width: 146px; height: 86px; }
+      .login-shell { gap: 12px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .bg-stage, .spark, .logo-3d-wrap, .play-core-group, .orbit-glint {
+        animation: none !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="bg-stage" aria-hidden="true"></div>
+  <div class="bg-overlay" aria-hidden="true"></div>
+  <div class="ambient-sparks" aria-hidden="true">
+    <span class="spark s1"></span>
+    <span class="spark s2"></span>
+    <span class="spark s3"></span>
+    <span class="spark s4"></span>
+    <span class="spark s5"></span>
+  </div>
+
+  <main class="login-shell">
+    <!-- BRAND HEADER WITH CUSTOM 3D LAYERED VECTOR EMBLEM -->
+    <header class="brand-header">
+      <div class="logo-3d-wrap" aria-hidden="true">
+        <svg class="logo-3d-svg" viewBox="0 0 240 140" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <!-- Soft Neon Glow Filters -->
+            <filter id="cyanBloom" x="-35%" y="-35%" width="170%" height="170%">
+              <feGaussianBlur stdDeviation="5.5" result="blur1" />
+              <feGaussianBlur stdDeviation="12" result="blur2" />
+              <feMerge>
+                <feMergeNode in="blur2" />
+                <feMergeNode in="blur1" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
+
+            <filter id="screenShadow" x="-25%" y="-25%" width="150%" height="155%">
+              <feDropShadow dx="0" dy="10" stdDeviation="9" flood-color="#02070c" flood-opacity="0.72" />
+            </filter>
+
+            <filter id="ribbonShadow" x="-20%" y="-20%" width="140%" height="140%">
+              <feDropShadow dx="0" dy="4" stdDeviation="4" flood-color="#02080e" flood-opacity="0.65" />
+            </filter>
+
+            <!-- Metallic Bevel Gradients for Dual Screens -->
+            <linearGradient id="backRimGrad" x1="78" y1="12" x2="178" y2="92" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#b9d1e0" />
+              <stop offset="45%" stop-color="#5d7b8f" />
+              <stop offset="100%" stop-color="#233645" />
+            </linearGradient>
+
+            <linearGradient id="frontRimGrad" x1="56" y1="26" x2="180" y2="112" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#d7eaf5" />
+              <stop offset="32%" stop-color="#7c9aae" />
+              <stop offset="72%" stop-color="#3c5466" />
+              <stop offset="100%" stop-color="#263948" />
+            </linearGradient>
+
+            <linearGradient id="oledGlass" x1="64" y1="30" x2="174" y2="108" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#132230" />
+              <stop offset="52%" stop-color="#0a141e" />
+              <stop offset="100%" stop-color="#070e15" />
+            </linearGradient>
+
+            <radialGradient id="screenCenterGlow" cx="50%" cy="50%" r="54%">
+              <stop offset="0%" stop-color="#29f0e2" stop-opacity="0.24" />
+              <stop offset="60%" stop-color="#0fb8c4" stop-opacity="0.06" />
+              <stop offset="100%" stop-color="#070e15" stop-opacity="0" />
+            </radialGradient>
+
+            <linearGradient id="glassSheen" x1="62" y1="30" x2="140" y2="88" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#ffffff" stop-opacity="0.09" />
+              <stop offset="48%" stop-color="#ffffff" stop-opacity="0.02" />
+              <stop offset="50%" stop-color="#ffffff" stop-opacity="0" />
+            </linearGradient>
+
+            <!-- 3D Play Triangle Gradients -->
+            <linearGradient id="playFaceGrad" x1="102" y1="50" x2="134" y2="84" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#9efff7" />
+              <stop offset="38%" stop-color="#33f5e7" />
+              <stop offset="100%" stop-color="#07b4c4" />
+            </linearGradient>
+
+            <!-- 3D Crescent Orbital Ribbon Gradients -->
+            <linearGradient id="orbitFrontGrad" x1="20" y1="108" x2="218" y2="44" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#3bb6f0" />
+              <stop offset="28%" stop-color="#2ad6e8" />
+              <stop offset="68%" stop-color="#33f6e7" />
+              <stop offset="92%" stop-color="#6efff4" />
+              <stop offset="100%" stop-color="#22d8d2" />
+            </linearGradient>
+
+            <linearGradient id="orbitBackGrad" x1="24" y1="88" x2="212" y2="38" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#2a8ec4" stop-opacity="0.78" />
+              <stop offset="50%" stop-color="#1ca8b8" stop-opacity="0.25" />
+              <stop offset="100%" stop-color="#2bf2e4" stop-opacity="0.85" />
+            </linearGradient>
+          </defs>
+
+          <!-- Ambient cyan halo behind screens -->
+          <ellipse cx="122" cy="68" rx="76" ry="44" fill="#1ee8dc" opacity="0.11" filter="url(#cyanBloom)" />
+
+          <!-- Subtle monitor stand silhouette beneath front screen -->
+          <ellipse cx="118" cy="122" rx="34" ry="4.5" fill="#050b11" opacity="0.75" />
+          <path d="M106 108H130L136 120H100L106 108Z" fill="#111d28" opacity="0.75" />
+
+          <!-- BACK HALF of orbital ring (passes behind the two screens) -->
+          <path
+            d="M46 78 C24 88, 18 100, 30 107 C20 99, 30 86, 56 74 Z
+               M176 42 C198 40, 214 45, 217 55 C219 43, 201 36, 176 37 Z"
+            fill="url(#orbitBackGrad)"
+          />
+
+          <!-- BACK TILTED SCREEN (protruding top-right like mockup) -->
+          <g transform="rotate(-12 126 56)" filter="url(#screenShadow)">
+            <rect x="74" y="20" width="106" height="72" rx="14" fill="url(#backRimGrad)" />
+            <rect x="76.6" y="22.6" width="100.8" height="66.8" rx="11.8" fill="#121e29" />
+            <rect x="80" y="26" width="94" height="60" rx="9.5" fill="#0b141d" />
+          </g>
+
+          <!-- FRONT MAIN 3D METALLIC SCREEN -->
+          <g filter="url(#screenShadow)">
+            <!-- Outer metallic 3D bevel frame -->
+            <rect x="56" y="28" width="124" height="82" rx="15" fill="url(#frontRimGrad)" />
+            <!-- Dark recessed inner bezel -->
+            <rect x="59" y="31" width="118" height="76" rx="12.5" fill="#152330" />
+            <!-- Deep OLED screen surface -->
+            <rect x="63" y="35" width="110" height="68" rx="9.5" fill="url(#oledGlass)" />
+            <!-- Subtle cyan center spotlight -->
+            <rect x="63" y="35" width="110" height="68" rx="9.5" fill="url(#screenCenterGlow)" />
+            <!-- Diagonal glass specular reflection -->
+            <path d="M63 44.5C63 39.25 67.25 35 72.5 35H142L96 103H72.5C67.25 103 63 98.75 63 93.5V44.5Z" fill="url(#glassSheen)" />
+            <!-- Crisp inner 1px rim highlight -->
+            <rect x="63" y="35" width="110" height="68" rx="9.5" stroke="#5ce8f2" stroke-opacity="0.14" stroke-width="1" />
+          </g>
+
+          <!-- CENTER 3D EXTRUDED PLAY TRIANGLE -->
+          <g class="play-core-group">
+            <!-- Soft neon glow layer -->
+            <path
+              d="M104 53.5 C104 50.6, 107.1 48.8, 109.6 50.3 L133.2 64.3 C135.7 65.8, 135.7 69.4, 133.2 70.9 L109.6 84.9 C107.1 86.4, 104 84.6, 104 81.7 Z"
+              fill="#29f0e2"
+              opacity="0.45"
+              filter="url(#cyanBloom)"
+            />
+            <!-- Subtle 3D depth extrusion -->
+            <path
+              d="M105.5 54.8 C105.5 51.9, 108.6 50.1, 111.1 51.6 L134.7 65.6 C137.2 67.1, 137.2 70.7, 134.7 72.2 L111.1 86.2 C108.6 87.7, 105.5 85.9, 105.5 83 Z"
+              fill="#057c8c"
+              opacity="0.85"
+            />
+            <!-- Main bevel face -->
+            <path
+              d="M104 53.5 C104 50.6, 107.1 48.8, 109.6 50.3 L133.2 64.3 C135.7 65.8, 135.7 69.4, 133.2 70.9 L109.6 84.9 C107.1 86.4, 104 84.6, 104 81.7 Z"
+              fill="url(#playFaceGrad)"
+              stroke="#b8fff9"
+              stroke-opacity="0.65"
+              stroke-width="1"
+            />
+          </g>
+
+          <!-- FRONT 3D TAPERED CRESCENT ORBITAL SWOOSH (sweeps in front of screen) -->
+          <g filter="url(#ribbonShadow)">
+            <!-- Neon outer bloom of front ribbon -->
+            <path
+              d="M54 75 C24 88, 15 104, 27 112 C42 121, 98 116, 152 96 C202 77, 226 56, 216 44 C210 38, 194 36, 178 38 C193 39, 204 43, 206 50 C209 61, 183 79, 142 94 C95 111, 48 115, 35 106 C26 100, 34 87, 56 76 Z"
+              fill="#29f0e2"
+              opacity="0.34"
+              filter="url(#cyanBloom)"
+            />
+            <!-- Crisp sculptural 3D crescent body -->
+            <path
+              d="M54 75 C24 88, 15 104, 27 112 C42 121, 98 116, 152 96 C202 77, 226 56, 216 44 C210 38, 194 36, 178 38 C193 39, 204 43, 206 50 C209 61, 183 79, 142 94 C95 111, 48 115, 35 106 C26 100, 34 87, 56 76 Z"
+              fill="url(#orbitFrontGrad)"
+            />
+            <!-- Animated specular comet gliding along the front arc -->
+            <path
+              class="orbit-glint"
+              d="M31 108 C46 116, 98 112, 148 94 C194 77, 216 58, 211 46"
+              stroke="#e6fffd"
+              stroke-width="2.2"
+              stroke-linecap="round"
+              fill="none"
+            />
+          </g>
+        </svg>
+      </div>
+
+      <div class="brand-title-row">
+        <h1 class="brand-title">IPTV <span class="accent">Manager</span></h1>
+        <span class="version-badge">v2.03</span>
+      </div>
+      <p class="brand-subtitle">Xtream Provider Failover Pool &amp; Control Center</p>
+    </header>
+
+    <!-- FROSTED GLASS LOGIN CARD -->
+    <div class="card-stage">
+      <section class="login-card" id="loginCard" aria-label="Sign in">
+        <div class="card-header">
+          <div class="shield-emblem" aria-hidden="true">
+            <svg width="52" height="56" viewBox="0 0 48 52" fill="none">
+              <path
+                d="M24 3L41.5 9.8V24.2C41.5 35.6 33.9 45.2 24 49C14.1 45.2 6.5 35.6 6.5 24.2V9.8L24 3Z"
+                stroke="#35f6e8"
+                stroke-width="2.8"
+                fill="rgba(41, 240, 226, 0.13)"
+              />
+              <rect
+                x="16.5"
+                y="24"
+                width="15"
+                height="11.5"
+                rx="2.8"
+                stroke="#35f6e8"
+                stroke-width="2.2"
+                fill="rgba(41, 240, 226, 0.22)"
+              />
+              <path
+                id="lockShackle"
+                d="M19.2 24V20.2C19.2 17.5 21.3 15.4 24 15.4C26.7 15.4 28.8 17.5 28.8 20.2V24"
+                stroke="#35f6e8"
+                stroke-width="2.2"
+                stroke-linecap="round"
+              />
+              <circle cx="24" cy="29.6" r="1.8" fill="#64fff2" />
+            </svg>
+          </div>
+          <h2>Welcome Back</h2>
+          <p>Sign in to access your IPTV Manager</p>
+        </div>
+
+        <div class="error-msg" id="errorMsg" role="alert">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round">
+            <circle cx="12" cy="12" r="10" />
+            <line x1="12" y1="8" x2="12" y2="12.5" />
+            <line x1="12" y1="16" x2="12.01" y2="16" />
+          </svg>
+          <span id="errorText">Invalid username or password.</span>
+        </div>
+
+        <form id="loginForm" autocomplete="on" novalidate>
+          <div class="field-group">
+            <span class="field-icon" aria-hidden="true">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round">
+                <circle cx="12" cy="8" r="4" />
+                <path d="M4.5 20c0-3.8 3.4-6.8 7.5-6.8s7.5 3 7.5 6.8" />
+              </svg>
+            </span>
+            <input
+              type="text"
+              id="username"
+              name="username"
+              class="pill-input"
+              placeholder="User"
+              aria-label="User"
+              autocomplete="username"
+              autocapitalize="none"
+              autocorrect="off"
+              spellcheck="false"
+              enterkeyhint="next"
+              required
+            />
+          </div>
+
+          <div class="field-group">
+            <span class="field-icon" aria-hidden="true">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round">
+                <rect x="4.5" y="11" width="15" height="10" rx="2.2" />
+                <path d="M8 11V7.2a4 4 0 0 1 8 0V11" />
+              </svg>
+            </span>
+            <input
+              type="password"
+              id="password"
+              name="password"
+              class="pill-input"
+              placeholder="Password"
+              aria-label="Password"
+              autocomplete="current-password"
+              enterkeyhint="go"
+              required
+            />
+            <button type="button" class="toggle-password" id="togglePassword" aria-label="Show password" title="Show / hide password">
+              <svg id="eyeOpen" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+              <svg id="eyeClosed" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none">
+                <path d="M17.94 17.94A10.07 10.07 0 0 1 12 19c-6.4 0-10-7-10-7a18.45 18.45 0 0 1 5.06-5.94" />
+                <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c6.4 0 10 7 10 7a18.5 18.5 0 0 1-2.16 3.19" />
+                <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" />
+                <line x1="1" y1="1" x2="23" y2="23" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="caps-hint" id="capsHint" aria-live="polite">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <path d="M12 3l9 10h-5v6H8v-6H3l9-10z" />
+            </svg>
+            <span>Caps Lock is active</span>
+          </div>
+
+          <button type="submit" class="btn-login" id="loginBtn">
+            <span class="spinner" aria-hidden="true"></span>
+            <svg class="login-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
+              <polyline points="10 17 15 12 10 7" />
+              <line x1="15" y1="12" x2="3" y2="12" />
+            </svg>
+            <span id="loginBtnText">Login</span>
+          </button>
+        </form>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      const form = document.getElementById('loginForm');
+      const card = document.getElementById('loginCard');
+      const userInput = document.getElementById('username');
+      const passInput = document.getElementById('password');
+      const toggleBtn = document.getElementById('togglePassword');
+      const eyeOpen = document.getElementById('eyeOpen');
+      const eyeClosed = document.getElementById('eyeClosed');
+      const capsHint = document.getElementById('capsHint');
+      const errorMsg = document.getElementById('errorMsg');
+      const errorText = document.getElementById('errorText');
+      const loginBtn = document.getElementById('loginBtn');
+      const loginBtnText = document.getElementById('loginBtnText');
+
+      toggleBtn.addEventListener('click', function () {
+        const show = passInput.type === 'password';
+        passInput.type = show ? 'text' : 'password';
+        eyeOpen.style.display = show ? 'none' : 'block';
+        eyeClosed.style.display = show ? 'block' : 'none';
+        toggleBtn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+        toggleBtn.style.color = show ? 'var(--cyan)' : '';
+        passInput.focus();
+      });
+
+      function checkCaps(e) {
+        if (e && typeof e.getModifierState === 'function') {
+          capsHint.classList.toggle('visible', e.getModifierState('CapsLock'));
+        }
+      }
+      passInput.addEventListener('keydown', checkCaps);
+      passInput.addEventListener('keyup', checkCaps);
+      passInput.addEventListener('blur', function () { capsHint.classList.remove('visible'); });
+
+      function showError(msg) {
+        errorText.textContent = msg;
+        errorMsg.classList.add('visible');
+        card.classList.remove('shake');
+        void card.offsetWidth;
+        card.classList.add('shake');
+      }
+
+      function clearError() {
+        errorMsg.classList.remove('visible');
+      }
+
+      userInput.addEventListener('input', clearError);
+      passInput.addEventListener('input', clearError);
+
+      // Smooth Enter navigation on mobile keyboards
+      userInput.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' && !passInput.value) {
+          e.preventDefault();
+          passInput.focus();
+        }
+      });
+
+      form.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        clearError();
+        const username = userInput.value.trim();
+        const password = passInput.value;
+
+        if (!username || !password) {
+          showError('Please enter your username and password.');
+          (!username ? userInput : passInput).focus();
+          return;
+        }
+
+        loginBtn.disabled = true;
+        loginBtn.classList.add('loading');
+        loginBtnText.textContent = 'Signing in...';
+
+        try {
+          const res = await fetch('/admin/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username, password }),
+            credentials: 'same-origin'
+          });
+
+          if (res.ok) {
+            card.classList.add('success');
+            loginBtn.classList.remove('loading');
+            loginBtnText.textContent = 'Welcome!';
+            window.location.replace('/admin/');
+            return;
+          }
+
+          const data = await res.json().catch(function () { return {}; });
+          showError(data.error || 'Invalid username or password.');
+          passInput.select();
+        } catch (err) {
+          showError('Unable to reach server. Please try again.');
+        } finally {
+          if (!card.classList.contains('success')) {
+            loginBtn.disabled = false;
+            loginBtn.classList.remove('loading');
+            loginBtnText.textContent = 'Login';
+          }
+        }
+      });
+
+      // Auto-focus username only on non-touch desktop so mobile keyboard doesn't jump uninvited
+      if (window.matchMedia && window.matchMedia('(pointer: fine)').matches) {
+        userInput.focus();
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>IPTV Manager v2.0</title>
+    <title>IPTV Manager v2.03</title>
     <script>
         (function () {
             var STORAGE_KEY = 'iptv_proxy_theme';
@@ -37,7 +37,7 @@
     <header class="app-header">
         <div class="brand-block">
             <div class="header-title">
-                <h1>IPTV Manager <span class="v2-version-pill">v2.0</span></h1>
+                <h1>IPTV Manager <span class="v2-version-pill">v2.03</span></h1>
                 <p class="subtitle">Xtream Provider Failover Pool &amp; Control Center</p>
             </div>
         </div>
@@ -64,6 +64,14 @@
 
                 <button type="button" class="btn btn-secondary btn-sm" onclick="reloadAll()" title="Reload data from server" aria-label="Refresh">
                     <i data-icon="refresh-cw" data-size="15"></i>
+                </button>
+
+                <button type="button" class="btn btn-secondary btn-sm" id="headerLogoutBtn" onclick="fetch('/admin/logout', { method: 'POST', credentials: 'same-origin' }).finally(function(){ window.location.href = '/admin/login'; })" title="Log off" aria-label="Log off">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+                        <polyline points="16 17 21 12 16 7"></polyline>
+                        <line x1="21" y1="12" x2="9" y2="12"></line>
+                    </svg>
                 </button>
             </div>
         </div>

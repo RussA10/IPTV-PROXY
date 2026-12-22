@@ -3,9 +3,11 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
 	"embed"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
@@ -82,38 +84,163 @@ func (c *Config) getAdminCredentials() AdminCredentials {
 	return AdminCredentials{Username: user, Password: pass}
 }
 
+const (
+	adminSessionCookieName = "iptv_admin_session"
+	adminSessionTTL        = 7 * 24 * time.Hour
+)
+
+type adminSessionEntry struct {
+	username  string
+	expiresAt time.Time
+}
+
+var (
+	adminSessionsMu sync.RWMutex
+	adminSessions   = make(map[string]adminSessionEntry)
+)
+
+func createAdminSession(username string) (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	token := hex.EncodeToString(b)
+	now := time.Now()
+	adminSessionsMu.Lock()
+	for k, v := range adminSessions {
+		if now.After(v.expiresAt) {
+			delete(adminSessions, k)
+		}
+	}
+	adminSessions[token] = adminSessionEntry{
+		username:  username,
+		expiresAt: now.Add(adminSessionTTL),
+	}
+	adminSessionsMu.Unlock()
+	return token, nil
+}
+
+func validateAdminSession(token string) (string, bool) {
+	if token == "" {
+		return "", false
+	}
+	adminSessionsMu.RLock()
+	entry, ok := adminSessions[token]
+	adminSessionsMu.RUnlock()
+	if !ok || time.Now().After(entry.expiresAt) {
+		if ok {
+			adminSessionsMu.Lock()
+			delete(adminSessions, token)
+			adminSessionsMu.Unlock()
+		}
+		return "", false
+	}
+	return entry.username, true
+}
+
+func deleteAdminSession(token string) {
+	if token == "" {
+		return
+	}
+	adminSessionsMu.Lock()
+	delete(adminSessions, token)
+	adminSessionsMu.Unlock()
+}
+
 func (c *Config) adminRoutes(r *gin.RouterGroup) {
+	// Public login/logout endpoints (do NOT affect TiviMate/Xtream user routes)
+	r.GET("/admin/login-bg.jpg", func(ctx *gin.Context) {
+		raw, err := webFS.ReadFile("web/login-bg.jpg")
+		if err != nil {
+			ctx.Status(http.StatusNotFound)
+			return
+		}
+		ctx.Header("Cache-Control", "public, max-age=86400")
+		ctx.Data(http.StatusOK, "image/jpeg", raw)
+	})
+
+	r.GET("/admin/login", func(ctx *gin.Context) {
+		if tok, err := ctx.Cookie(adminSessionCookieName); err == nil {
+			if _, ok := validateAdminSession(tok); ok {
+				ctx.Redirect(http.StatusFound, "/admin/")
+				return
+			}
+		}
+		raw, err := webFS.ReadFile("web/login.html")
+		if err != nil {
+			ctx.String(http.StatusInternalServerError, "Failed to load login page")
+			return
+		}
+		ctx.Header("Cache-Control", "no-cache, no-store, must-revalidate")
+		ctx.Data(http.StatusOK, "text/html; charset=utf-8", raw)
+	})
+
+	r.POST("/admin/login", func(ctx *gin.Context) {
+		var req struct {
+			Username string `json:"username" form:"username"`
+			Password string `json:"password" form:"password"`
+		}
+		if err := ctx.ShouldBind(&req); err != nil {
+			ctx.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request."})
+			return
+		}
+		creds := c.getAdminCredentials()
+		userMatch := subtle.ConstantTimeCompare([]byte(req.Username), []byte(creds.Username)) == 1
+		passMatch := subtle.ConstantTimeCompare([]byte(req.Password), []byte(creds.Password)) == 1
+		if !userMatch || !passMatch {
+			ctx.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid username or password."})
+			return
+		}
+		token, err := createAdminSession(creds.Username)
+		if err != nil {
+			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create session."})
+			return
+		}
+		ctx.SetSameSite(http.SameSiteLaxMode)
+		ctx.SetCookie(adminSessionCookieName, token, int(adminSessionTTL.Seconds()), "/admin", "", false, true)
+		ctx.JSON(http.StatusOK, gin.H{"ok": true})
+	})
+
+	r.POST("/admin/logout", func(ctx *gin.Context) {
+		if tok, err := ctx.Cookie(adminSessionCookieName); err == nil {
+			deleteAdminSession(tok)
+		}
+		ctx.SetSameSite(http.SameSiteLaxMode)
+		ctx.SetCookie(adminSessionCookieName, "", -1, "/admin", "", false, true)
+		ctx.JSON(http.StatusOK, gin.H{"ok": true})
+	})
+
 	admin := r.Group("/admin")
 	admin.Use(gzipMiddleware())
 	admin.Use(func(ctx *gin.Context) {
-		user, pass, hasAuth := ctx.Request.BasicAuth()
-		if !hasAuth {
-			ctx.Header("WWW-Authenticate", `Basic realm="IPTV Proxy Admin"`)
-			ctx.AbortWithStatus(http.StatusUnauthorized)
-			return
-		}
-
-		// 1. Check dedicated admin credentials using constant-time comparison
-		creds := c.getAdminCredentials()
-		userMatch := subtle.ConstantTimeCompare([]byte(user), []byte(creds.Username)) == 1
-		passMatch := subtle.ConstantTimeCompare([]byte(pass), []byte(creds.Password)) == 1
-		if userMatch && passMatch {
-			ctx.Set("admin_user", user)
-			ctx.Next()
-			return
-		}
-
-		// 2. Also allow any enabled user in userManager
-		if c.userManager != nil {
-			if u, ok := c.userManager.Authenticate(user, pass); ok && u.Enabled {
-				ctx.Set("admin_user", u.Username)
+		// 1. Check session cookie from /admin/login
+		if tok, err := ctx.Cookie(adminSessionCookieName); err == nil {
+			if user, ok := validateAdminSession(tok); ok {
+				ctx.Set("admin_user", user)
 				ctx.Next()
 				return
 			}
 		}
 
-		ctx.Header("WWW-Authenticate", `Basic realm="IPTV Proxy Admin"`)
-		ctx.AbortWithStatus(http.StatusUnauthorized)
+		// 2. Fallback: Basic Auth with dedicated admin credentials only (not TiviMate users)
+		if user, pass, hasAuth := ctx.Request.BasicAuth(); hasAuth {
+			creds := c.getAdminCredentials()
+			userMatch := subtle.ConstantTimeCompare([]byte(user), []byte(creds.Username)) == 1
+			passMatch := subtle.ConstantTimeCompare([]byte(pass), []byte(creds.Password)) == 1
+			if userMatch && passMatch {
+				ctx.Set("admin_user", user)
+				ctx.Next()
+				return
+			}
+		}
+
+		// Unauthenticated: return 401 JSON for API calls, redirect browsers to /admin/login
+		if strings.Contains(ctx.Request.URL.Path, "/admin/api/") {
+			ctx.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Authentication required."})
+			return
+		}
+		ctx.Redirect(http.StatusFound, "/admin/login")
+		ctx.Abort()
 	})
 
 	// Admin Authentication Management
