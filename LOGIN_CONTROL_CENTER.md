@@ -24,11 +24,14 @@ Documentation des changements apportés à l'authentification de l'interface d'a
 | [`pkg/server/admin.go`](pkg/server/admin.go) | Gestion des sessions en mémoire (`iptv_admin_session`, cookie `HttpOnly`, `SameSite=Lax`, TTL 7 jours), routes publiques `GET /admin/login`, `POST /admin/login`, `POST /admin/logout`, `GET /admin/login-bg.jpg` et middleware de protection `/admin`. |
 | [`pkg/server/web/admin.html`](pkg/server/web/admin.html) | Mise à jour du badge de version (`v2.03`) et ajout du bouton **Log off** (`#headerLogoutBtn`) dans la barre d'actions en haut à droite. |
 
-## Fonctionnement technique des routes `/admin`
+## Fonctionnement technique des routes `/admin` et `/login` (compatible Reverse Proxy VPS)
 
-- **`GET /admin/login`** : affiche `login.html` (ou redirige automatiquement vers `/admin/` si une session valide existe déjà).
-- **`POST /admin/login`** : vérifie `username` et `password` en temps constant (`subtle.ConstantTimeCompare`) contre `c.getAdminCredentials()`, génère un jeton aléatoire de 32 octets (`crypto/rand`) valide 7 jours et dépose le cookie `iptv_admin_session` (`HttpOnly`, `Path=/admin`).
-- **`POST /admin/logout`** : révoque le jeton côté serveur et efface le cookie `iptv_admin_session`.
+- **`GET /admin/login` (et alias `/login`)** : affiche `login.html` (ou redirige automatiquement vers `/admin/` ou `/` si une session valide existe déjà). Les chemins d'assets (`login-bg.jpg`), de soumission (`window.location.pathname`) et de déconnexion sont relatifs pour fonctionner aussi bien en accès direct (`/admin/login`) que derrière un reverse proxy Nginx/Traefik sur VPS qui expose `/admin/` à la racine (`/login`).
+- **`POST /admin/login` (et alias `/login`)** : appelle `c.verifyAdminLogin(username, password)` :
+  1. Vérifie d'abord les identifiants admin dédiés (`data/admin.json`, `ADMIN_USER` / `ADMIN_PASSWORD`, ou `USER` / `PASSWORD`).
+  2. **Tant qu'aucun fichier `data/admin.json` dédié n'a été enregistré**, accepte également les comptes actifs de `users.json` (et le fallback `admin`) afin de ne jamais bloquer l'accès existant lors de la mise à jour sur le VPS. Dès qu'un identifiant admin unique est sauvegardé dans l'interface (`Save Admin Credentials` → crée `data/admin.json`), seul cet identifiant admin unique peut ouvrir le Control Center.
+  3. Génère un jeton aléatoire de 32 octets (`crypto/rand`) valide 7 jours et dépose le cookie `iptv_admin_session` (`HttpOnly`, `SameSite=Lax`, `Path=/`).
+- **`POST /admin/logout` (et alias `/logout`)** : révoque le jeton côté serveur et efface le cookie `iptv_admin_session`.
 - **Middleware `/admin`** :
   1. Vérifie le cookie `iptv_admin_session`.
   2. Garde un fallback HTTP Basic Auth **uniquement** pour les identifiants admin dédiés (pratique pour d'éventuels scripts/API).

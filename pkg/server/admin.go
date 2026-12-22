@@ -44,6 +44,21 @@ type AdminCredentials struct {
 	Password string `json:"password"`
 }
 
+func (c *Config) hasSavedAdminAuthFile() bool {
+	c.adminAuthMu.RLock()
+	if c.adminAuthLoaded {
+		has := c.adminAuthCached != nil
+		c.adminAuthMu.RUnlock()
+		return has
+	}
+	c.adminAuthMu.RUnlock()
+	_ = c.getAdminCredentials()
+	c.adminAuthMu.RLock()
+	has := c.adminAuthCached != nil
+	c.adminAuthMu.RUnlock()
+	return has
+}
+
 func (c *Config) getAdminCredentials() AdminCredentials {
 	c.adminAuthMu.RLock()
 	if c.adminAuthLoaded && c.adminAuthCached != nil {
@@ -73,8 +88,14 @@ func (c *Config) getAdminCredentials() AdminCredentials {
 		c.adminAuthMu.Unlock()
 	}
 
-	user := c.User.String()
-	pass := c.Password.String()
+	user := strings.TrimSpace(os.Getenv("ADMIN_USER"))
+	pass := strings.TrimSpace(os.Getenv("ADMIN_PASSWORD"))
+	if user == "" {
+		user = c.User.String()
+	}
+	if pass == "" {
+		pass = c.Password.String()
+	}
 	if user == "" {
 		user = "admin"
 	}
@@ -82,6 +103,44 @@ func (c *Config) getAdminCredentials() AdminCredentials {
 		pass = "admin"
 	}
 	return AdminCredentials{Username: user, Password: pass}
+}
+
+// verifyAdminLogin checks dedicated admin credentials first, and if no custom
+// admin.json file has been saved yet, also accepts enabled userManager accounts
+// so existing deployments are never locked out before setting a dedicated admin login.
+func (c *Config) verifyAdminLogin(rawUser, rawPass string) (string, bool) {
+	user := strings.TrimSpace(rawUser)
+	if user == "" || rawPass == "" {
+		return "", false
+	}
+
+	creds := c.getAdminCredentials()
+	userMatch := subtle.ConstantTimeCompare([]byte(user), []byte(creds.Username)) == 1
+	passMatch := subtle.ConstantTimeCompare([]byte(rawPass), []byte(creds.Password)) == 1 ||
+		subtle.ConstantTimeCompare([]byte(strings.TrimSpace(rawPass)), []byte(creds.Password)) == 1
+	if userMatch && passMatch {
+		return creds.Username, true
+	}
+
+	// If no dedicated admin.json has been saved yet, allow existing enabled accounts
+	// in users.json (and fallback "admin" if Linux $USER collided with c.User).
+	if !c.hasSavedAdminAuthFile() {
+		if os.Getenv("ADMIN_USER") == "" && subtle.ConstantTimeCompare([]byte(user), []byte("admin")) == 1 && passMatch {
+			return "admin", true
+		}
+		if c.userManager != nil {
+			if u, ok := c.userManager.Authenticate(user, rawPass); ok && u.Enabled {
+				return u.Username, true
+			}
+			if trimmed := strings.TrimSpace(rawPass); trimmed != rawPass {
+				if u, ok := c.userManager.Authenticate(user, trimmed); ok && u.Enabled {
+					return u.Username, true
+				}
+			}
+		}
+	}
+
+	return "", false
 }
 
 const (
@@ -149,7 +208,7 @@ func deleteAdminSession(token string) {
 
 func (c *Config) adminRoutes(r *gin.RouterGroup) {
 	// Public login/logout endpoints (do NOT affect TiviMate/Xtream user routes)
-	r.GET("/admin/login-bg.jpg", func(ctx *gin.Context) {
+	serveLoginBg := func(ctx *gin.Context) {
 		raw, err := webFS.ReadFile("web/login-bg.jpg")
 		if err != nil {
 			ctx.Status(http.StatusNotFound)
@@ -157,12 +216,16 @@ func (c *Config) adminRoutes(r *gin.RouterGroup) {
 		}
 		ctx.Header("Cache-Control", "public, max-age=86400")
 		ctx.Data(http.StatusOK, "image/jpeg", raw)
-	})
+	}
 
-	r.GET("/admin/login", func(ctx *gin.Context) {
+	serveLoginPage := func(ctx *gin.Context) {
 		if tok, err := ctx.Cookie(adminSessionCookieName); err == nil {
 			if _, ok := validateAdminSession(tok); ok {
-				ctx.Redirect(http.StatusFound, "/admin/")
+				target := "/admin/"
+				if !strings.HasPrefix(ctx.Request.URL.Path, "/admin") {
+					target = "/"
+				}
+				ctx.Redirect(http.StatusFound, target)
 				return
 			}
 		}
@@ -173,9 +236,9 @@ func (c *Config) adminRoutes(r *gin.RouterGroup) {
 		}
 		ctx.Header("Cache-Control", "no-cache, no-store, must-revalidate")
 		ctx.Data(http.StatusOK, "text/html; charset=utf-8", raw)
-	})
+	}
 
-	r.POST("/admin/login", func(ctx *gin.Context) {
+	handleLoginPost := func(ctx *gin.Context) {
 		var req struct {
 			Username string `json:"username" form:"username"`
 			Password string `json:"password" form:"password"`
@@ -184,31 +247,41 @@ func (c *Config) adminRoutes(r *gin.RouterGroup) {
 			ctx.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request."})
 			return
 		}
-		creds := c.getAdminCredentials()
-		userMatch := subtle.ConstantTimeCompare([]byte(req.Username), []byte(creds.Username)) == 1
-		passMatch := subtle.ConstantTimeCompare([]byte(req.Password), []byte(creds.Password)) == 1
-		if !userMatch || !passMatch {
+		authedUser, ok := c.verifyAdminLogin(req.Username, req.Password)
+		if !ok {
 			ctx.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid username or password."})
 			return
 		}
-		token, err := createAdminSession(creds.Username)
+		token, err := createAdminSession(authedUser)
 		if err != nil {
 			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create session."})
 			return
 		}
 		ctx.SetSameSite(http.SameSiteLaxMode)
-		ctx.SetCookie(adminSessionCookieName, token, int(adminSessionTTL.Seconds()), "/admin", "", false, true)
+		ctx.SetCookie(adminSessionCookieName, token, int(adminSessionTTL.Seconds()), "/", "", false, true)
 		ctx.JSON(http.StatusOK, gin.H{"ok": true})
-	})
+	}
 
-	r.POST("/admin/logout", func(ctx *gin.Context) {
+	handleLogoutPost := func(ctx *gin.Context) {
 		if tok, err := ctx.Cookie(adminSessionCookieName); err == nil {
 			deleteAdminSession(tok)
 		}
 		ctx.SetSameSite(http.SameSiteLaxMode)
+		ctx.SetCookie(adminSessionCookieName, "", -1, "/", "", false, true)
 		ctx.SetCookie(adminSessionCookieName, "", -1, "/admin", "", false, true)
 		ctx.JSON(http.StatusOK, gin.H{"ok": true})
-	})
+	}
+
+	r.GET("/admin/login-bg.jpg", serveLoginBg)
+	r.GET("/admin/login", serveLoginPage)
+	r.POST("/admin/login", handleLoginPost)
+	r.POST("/admin/logout", handleLogoutPost)
+
+	// Reverse-proxy root aliases (when VPS Nginx/Traefik strips /admin prefix -> /login)
+	r.GET("/login-bg.jpg", serveLoginBg)
+	r.GET("/login", serveLoginPage)
+	r.POST("/login", handleLoginPost)
+	r.POST("/logout", handleLogoutPost)
 
 	admin := r.Group("/admin")
 	admin.Use(gzipMiddleware())
@@ -222,13 +295,10 @@ func (c *Config) adminRoutes(r *gin.RouterGroup) {
 			}
 		}
 
-		// 2. Fallback: Basic Auth with dedicated admin credentials only (not TiviMate users)
+		// 2. Fallback: Basic Auth
 		if user, pass, hasAuth := ctx.Request.BasicAuth(); hasAuth {
-			creds := c.getAdminCredentials()
-			userMatch := subtle.ConstantTimeCompare([]byte(user), []byte(creds.Username)) == 1
-			passMatch := subtle.ConstantTimeCompare([]byte(pass), []byte(creds.Password)) == 1
-			if userMatch && passMatch {
-				ctx.Set("admin_user", user)
+			if authedUser, ok := c.verifyAdminLogin(user, pass); ok {
+				ctx.Set("admin_user", authedUser)
 				ctx.Next()
 				return
 			}

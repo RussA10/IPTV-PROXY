@@ -66,7 +66,7 @@
                     <i data-icon="refresh-cw" data-size="15"></i>
                 </button>
 
-                <button type="button" class="btn btn-secondary btn-sm" id="headerLogoutBtn" onclick="fetch('/admin/logout', { method: 'POST', credentials: 'same-origin' }).finally(function(){ window.location.href = '/admin/login'; })" title="Log off" aria-label="Log off">
+                <button type="button" class="btn btn-secondary btn-sm" id="headerLogoutBtn" onclick="(function(){ var base = window.location.pathname.indexOf('/admin') === 0 ? '/admin' : ''; fetch((base || '') + '/logout', { method: 'POST', credentials: 'same-origin' }).finally(function(){ window.location.href = (base || '') + '/login'; }); })()" title="Log off" aria-label="Log off">
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
                         <polyline points="16 17 21 12 16 7"></polyline>

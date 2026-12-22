@@ -62,7 +62,7 @@
       z-index: 0;
       background:
         var(--bg-deep)
-        url('/admin/login-bg.jpg') center center / cover no-repeat;
+        url('login-bg.jpg') center center / cover no-repeat;
       transform: scale(1.02);
       animation: bgSlowDrift 18s ease-in-out infinite alternate;
       will-change: transform;
@@ -1031,8 +1031,11 @@
         loginBtn.classList.add('loading');
         loginBtnText.textContent = 'Signing in...';
 
+        const loginEndpoint = window.location.pathname || '/admin/login';
+        const homeTarget = loginEndpoint.replace(/\/login\/?$/, '/') || '/';
+
         try {
-          const res = await fetch('/admin/login', {
+          const res = await fetch(loginEndpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ username, password }),
@@ -1043,12 +1046,16 @@
             card.classList.add('success');
             loginBtn.classList.remove('loading');
             loginBtnText.textContent = 'Welcome!';
-            window.location.replace('/admin/');
+            window.location.replace(homeTarget);
             return;
           }
 
           const data = await res.json().catch(function () { return {}; });
-          showError(data.error || 'Invalid username or password.');
+          if (res.status === 401) {
+            showError(data.error || 'Invalid username or password.');
+          } else {
+            showError(data.error || ('Login failed (HTTP ' + res.status + ').'));
+          }
           passInput.select();
         } catch (err) {
           showError('Unable to reach server. Please try again.');
