@@ -2601,7 +2601,10 @@ func (e *EPGEnricher) LookupProgrammes(channelName, epgID string) []EPGProgram {
 			return progs
 		}
 	}
-	return ParseLiveEventFromChannelName(channelName, time.Now())
+	if progs := ParseLiveEventFromChannelName(channelName, time.Now()); len(progs) > 0 {
+		return progs
+	}
+	return ParseGoldenRelaxFromChannelName(channelName, time.Now())
 }
 
 func (e *EPGEnricher) LookupProgrammesFromSource(channelName, epgID, sourceID string) []EPGProgram {
@@ -2652,7 +2655,10 @@ func (e *EPGEnricher) LookupProgrammesFromSource(channelName, epgID, sourceID st
 				return progs
 			}
 		}
-		return ParseLiveEventFromChannelName(channelName, time.Now())
+		if progs := ParseLiveEventFromChannelName(channelName, time.Now()); len(progs) > 0 {
+			return progs
+		}
+		return ParseGoldenRelaxFromChannelName(channelName, time.Now())
 	}
 	return e.LookupProgrammes(channelName, epgID)
 }
@@ -2858,7 +2864,10 @@ func (e *EPGEnricher) lookupProgramsForTargetLocked(target StreamRoutingTarget, 
 			return progs
 		}
 	}
-	return ParseLiveEventFromChannelName(target.Name, time.Now())
+	if progs := ParseLiveEventFromChannelName(target.Name, time.Now()); len(progs) > 0 {
+		return progs
+	}
+	return ParseGoldenRelaxFromChannelName(target.Name, time.Now())
 }
 
 var (
@@ -3058,6 +3067,81 @@ func ParseLiveEventFromChannelName(channelName string, now time.Time) []EPGProgr
 		End:         endTime.UTC(),
 		SourceName:  "Channel Title (Auto-Event)",
 	})
+	return out
+}
+
+var goldenRelaxPreserveUpper = map[string]bool{
+	"4K": true, "8K": true, "2K": true, "3D": true,
+	"HD": true, "UHD": true, "FHD": true, "HDR": true,
+	"TV": true, "VR": true, "ASMR": true, "USA": true, "UK": true, "EU": true,
+}
+
+func formatGoldenRelaxTitle(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	words := strings.Fields(raw)
+	for i, w := range words {
+		upper := strings.ToUpper(w)
+		if goldenRelaxPreserveUpper[upper] {
+			words[i] = upper
+			continue
+		}
+		runes := []rune(strings.ToLower(w))
+		if len(runes) > 0 {
+			runes[0] = unicode.ToUpper(runes[0])
+		}
+		words[i] = string(runes)
+	}
+	return strings.Join(words, " ")
+}
+
+// ParseGoldenRelaxFromChannelName generates 1-hour EPG blocks for the next 7 days
+// for channels in the "4 GOLDEN RELAX" section (named "RX - <TITLE>").
+func ParseGoldenRelaxFromChannelName(channelName string, now time.Time) []EPGProgram {
+	name := strings.TrimSpace(channelName)
+	if name == "" {
+		return nil
+	}
+	// Match "RX - ...", "RX – ...", "RX — ...", or "4 GOLDEN - ..."
+	dashIdx := strings.IndexAny(name, "-–—")
+	if dashIdx <= 0 {
+		return nil
+	}
+	prefix := strings.ToUpper(strings.TrimSpace(name[:dashIdx]))
+	if prefix != "RX" && prefix != "4 GOLDEN" {
+		return nil
+	}
+	// Skip the full dash rune (en-dash/em-dash are multi-byte UTF-8)
+	afterDash := name[dashIdx:]
+	for i, r := range afterDash {
+		if i > 0 {
+			afterDash = afterDash[i:]
+			break
+		}
+		if r != '-' && r != '–' && r != '—' {
+			break
+		}
+	}
+	title := formatGoldenRelaxTitle(afterDash)
+	if title == "" {
+		return nil
+	}
+
+	const blockHours = 4
+	const totalBlocks = (7 * 24) / blockHours // 7 days in 4-hour blocks
+	base := now.UTC().Truncate(blockHours * time.Hour)
+	out := make([]EPGProgram, totalBlocks)
+	for i := 0; i < totalBlocks; i++ {
+		start := base.Add(time.Duration(i*blockHours) * time.Hour)
+		out[i] = EPGProgram{
+			Title:      title,
+			Start:      start,
+			End:        start.Add(blockHours * time.Hour),
+			SourceName: "4 Golden Relax (Auto)",
+		}
+	}
 	return out
 }
 
