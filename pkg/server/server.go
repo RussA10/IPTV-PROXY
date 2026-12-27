@@ -188,6 +188,22 @@ func NewServer(cfgData *config.ProxyConfig) (*Config, error) {
 		}
 		return cfg.GetLiveStreamMetadataList()
 	})
+	cfg.epgEnricher.SetMusicInternetMatcher(func(channelName, epgID string) bool {
+		if cfg.ProxyConfig == nil || cfg.ProxyConfig.Filters == nil {
+			return false
+		}
+		nameKey := NormalizeEPGChannelKey(channelName)
+		epgKey := strings.ToLower(strings.TrimSpace(epgID))
+		for _, ch := range cfg.ProxyConfig.Filters.GetCustomMusicChannels() {
+			if nameKey != "" && NormalizeEPGChannelKey(ch.Name) == nameKey {
+				return true
+			}
+			if epgKey != "" && strings.ToLower(strings.TrimSpace(ch.EPGID)) == epgKey {
+				return true
+			}
+		}
+		return false
+	})
 	cfg.epgEnricher.SetOnUpdate(func() {
 		cfg.InvalidateEPGCaches()
 	})

@@ -276,6 +276,7 @@ type EPGEnricher struct {
 	optionsCacheAt        time.Time
 	optionsCacheRefTime   time.Time
 	activeTargetsProvider func() []StreamRoutingTarget
+	isMusicInternetFn     func(channelName, epgID string) bool
 	onUpdate              func()
 }
 
@@ -2604,7 +2605,10 @@ func (e *EPGEnricher) LookupProgrammes(channelName, epgID string) []EPGProgram {
 	if progs := ParseLiveEventFromChannelName(channelName, time.Now()); len(progs) > 0 {
 		return progs
 	}
-	return ParseGoldenRelaxFromChannelName(channelName, time.Now())
+	if progs := ParseGoldenRelaxFromChannelName(channelName, time.Now()); len(progs) > 0 {
+		return progs
+	}
+	return e.musicInternetFallbackPrograms(channelName, epgID, "", time.Now())
 }
 
 func (e *EPGEnricher) LookupProgrammesFromSource(channelName, epgID, sourceID string) []EPGProgram {
@@ -2658,7 +2662,10 @@ func (e *EPGEnricher) LookupProgrammesFromSource(channelName, epgID, sourceID st
 		if progs := ParseLiveEventFromChannelName(channelName, time.Now()); len(progs) > 0 {
 			return progs
 		}
-		return ParseGoldenRelaxFromChannelName(channelName, time.Now())
+		if progs := ParseGoldenRelaxFromChannelName(channelName, time.Now()); len(progs) > 0 {
+			return progs
+		}
+		return e.musicInternetFallbackPrograms(channelName, epgID, "", time.Now())
 	}
 	return e.LookupProgrammes(channelName, epgID)
 }
@@ -2867,7 +2874,10 @@ func (e *EPGEnricher) lookupProgramsForTargetLocked(target StreamRoutingTarget, 
 	if progs := ParseLiveEventFromChannelName(target.Name, time.Now()); len(progs) > 0 {
 		return progs
 	}
-	return ParseGoldenRelaxFromChannelName(target.Name, time.Now())
+	if progs := ParseGoldenRelaxFromChannelName(target.Name, time.Now()); len(progs) > 0 {
+		return progs
+	}
+	return e.musicInternetFallbackPrograms(target.Name, resolvedEPG, target.CategoryGroup, time.Now())
 }
 
 var (
@@ -3143,6 +3153,55 @@ func ParseGoldenRelaxFromChannelName(channelName string, now time.Time) []EPGPro
 		}
 	}
 	return out
+}
+
+// SetMusicInternetMatcher registers a predicate that identifies Music Internet channels
+// eligible for the 2-hour block fallback schedule when no real XMLTV programme exists.
+func (e *EPGEnricher) SetMusicInternetMatcher(fn func(channelName, epgID string) bool) {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	e.isMusicInternetFn = fn
+	e.mu.Unlock()
+}
+
+// BuildChannelNameFallbackPrograms generates 2-hour EPG blocks spanning 7 days
+// using the channel name for both the title and description.
+func BuildChannelNameFallbackPrograms(channelName string, now time.Time, sourceName string) []EPGProgram {
+	title := strings.TrimSpace(channelName)
+	if title == "" {
+		return nil
+	}
+	const blockHours = 2
+	const totalBlocks = (7 * 24) / blockHours // 7 days in 2-hour blocks
+	base := now.UTC().Truncate(blockHours * time.Hour)
+	out := make([]EPGProgram, totalBlocks)
+	for i := 0; i < totalBlocks; i++ {
+		start := base.Add(time.Duration(i*blockHours) * time.Hour)
+		out[i] = EPGProgram{
+			Title:       title,
+			Description: title,
+			Start:       start,
+			End:         start.Add(blockHours * time.Hour),
+			SourceName:  sourceName,
+		}
+	}
+	return out
+}
+
+func (e *EPGEnricher) musicInternetFallbackPrograms(channelName, epgID, categoryGroup string, now time.Time) []EPGProgram {
+	if e == nil {
+		return nil
+	}
+	matched := strings.EqualFold(strings.TrimSpace(categoryGroup), VirtualInternetMusicCategoryName)
+	if !matched && e.isMusicInternetFn != nil {
+		matched = e.isMusicInternetFn(channelName, epgID)
+	}
+	if !matched {
+		return nil
+	}
+	return BuildChannelNameFallbackPrograms(channelName, now, "Music Internet (Auto)")
 }
 
 // EnrichXMLTV creates or enriches the complete XMLTV guide requested by TiviMate & other players.

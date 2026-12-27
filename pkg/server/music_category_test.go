@@ -3,6 +3,7 @@ package server
 import (
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/pierre-emmanuelJ/iptv-proxy/pkg/config"
 )
@@ -218,5 +219,34 @@ func TestCleanCustomMusicChannelName(t *testing.T) {
 	parsed := parseM3UMusicChannels(m3u)
 	if len(parsed) != 1 || parsed[0].Name != "9XM" {
 		t.Fatalf("expected parsed channel name %q, got %+v", "9XM", parsed)
+	}
+}
+
+func TestMusicInternetFallbackPrograms(t *testing.T) {
+	now := time.Date(2026, 12, 27, 23, 35, 0, 0, time.UTC)
+	blocks := BuildChannelNameFallbackPrograms("X 102.7 FM", now, "Music Internet (Auto)")
+	if len(blocks) != 84 {
+		t.Fatalf("expected 84 two-hour blocks (7 days), got %d", len(blocks))
+	}
+	if blocks[0].Title != "X 102.7 FM" || blocks[0].Description != "X 102.7 FM" {
+		t.Fatalf("unexpected first block: %+v", blocks[0])
+	}
+	if blocks[0].End.Sub(blocks[0].Start) != 2*time.Hour {
+		t.Fatalf("expected 2h block duration, got %v", blocks[0].End.Sub(blocks[0].Start))
+	}
+
+	tmpDir := t.TempDir()
+	e := NewEPGEnricher(filepath.Join(tmpDir, "epg_sources.json"), filepath.Join(tmpDir, "epg_mappings.json"))
+	e.SetMusicInternetMatcher(func(channelName, epgID string) bool {
+		return channelName == "X 102.7 FM"
+	})
+
+	got := e.LookupProgrammes("X 102.7 FM", "X1027FM.us@SD")
+	if len(got) != 84 || got[0].Title != "X 102.7 FM" || got[0].Description != "X 102.7 FM" {
+		t.Fatalf("expected fallback 2h blocks for Music Internet channel, got len=%d", len(got))
+	}
+
+	if other := e.LookupProgrammes("Random Channel", "Random.us@SD"); len(other) != 0 {
+		t.Fatalf("expected no fallback for unrelated channel, got %d programmes", len(other))
 	}
 }
