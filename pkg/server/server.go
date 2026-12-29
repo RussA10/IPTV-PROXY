@@ -85,6 +85,7 @@ type Config struct {
 	metadataInFlight *inFlightGroup
 	xmltvCache       *responseCache
 	chunkCache       *chunkCache
+	logoCache        *LogoCache
 	streamHub        *StreamHub
 	epgEnricher      *EPGEnricher
 	userManager      *config.UserManager
@@ -175,6 +176,7 @@ func NewServer(cfgData *config.ProxyConfig) (*Config, error) {
 	usersPath := filepath.Join(dataDir, "users.json")
 	adminAuthPath := filepath.Join(dataDir, "admin.json")
 	cfg.dataDir = dataDir
+	cfg.logoCache = NewLogoCache(filepath.Join(dataDir, "logo_cache"))
 	cfg.adminAuthPath = adminAuthPath
 	cfg.sysLogBuffer = NewSystemLogBuffer()
 	cfg.ProxyConfig.Settings = config.NewSettingsManager(filepath.Join(dataDir, "settings.json"))

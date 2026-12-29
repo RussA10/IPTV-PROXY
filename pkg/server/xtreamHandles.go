@@ -361,13 +361,17 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 						continue
 					}
 					seenMusicTrack[ch.ID] = true
+					icon := normalizeMediaIconURL(ch.Logo)
+					if icon == "" && c.epgEnricher != nil && ch.EPGID != "" {
+						icon = normalizeMediaIconURL(c.epgEnricher.GetChannelIcon(ch.EPGID))
+					}
 					batchTargets[ch.ID] = StreamRoutingTarget{
 						ProviderIndex: -1,
 						VirtualID:     ch.ID,
 						OriginalID:    ch.ID,
 						StreamType:    "live",
 						Name:          ch.Name,
-						Icon:          ch.Logo,
+						Icon:          icon,
 						EPGChannelID:  ch.EPGID,
 						CategoryGroup: VirtualInternetMusicCategoryName,
 					}
@@ -378,8 +382,8 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 					if ch.Name != "" {
 						track.Tags = append(track.Tags, m3u.Tag{Name: "tvg-name", Value: ch.Name})
 					}
-					if ch.Logo != "" {
-						track.Tags = append(track.Tags, m3u.Tag{Name: "tvg-logo", Value: ch.Logo})
+					if icon != "" {
+						track.Tags = append(track.Tags, m3u.Tag{Name: "tvg-logo", Value: icon})
 					}
 					track.Tags = append(track.Tags, m3u.Tag{Name: "group-title", Value: VirtualInternetMusicCategoryName})
 					track.URI = fmt.Sprintf("%s/%s%s/%s/%s%s", baseProv.XtreamBaseURL, livePrefix, baseProv.XtreamUser, baseProv.XtreamPassword, ch.ID, ext)
@@ -1162,6 +1166,30 @@ func (c *Config) xtreamPlayerAPI(ctx *gin.Context, q url.Values) {
 	if err != nil {
 		ctx.AbortWithError(http.StatusInternalServerError, err)
 		return
+	}
+
+	if action == "get_live_streams" && c.logoCache != nil {
+		if list, ok := resp.([]map[string]interface{}); ok {
+			changed := false
+			for _, item := range list {
+				icon := jsonScalarToString(item["stream_icon"])
+				if icon == "" {
+					continue
+				}
+				catID := jsonScalarToString(item["category_id"])
+				alwaysProxy := catID == VirtualInternetMusicCategoryID
+				rewritten := c.buildProxyLogoURL(ctx, icon, alwaysProxy)
+				if rewritten != "" && rewritten != icon {
+					item["stream_icon"] = rewritten
+					changed = true
+				}
+			}
+			if changed {
+				if updated, errM := gojson.Marshal(list); errM == nil {
+					payload = updated
+				}
+			}
+		}
 	}
 
 	if action == "" {
@@ -3129,12 +3157,16 @@ func (c *Config) buildInternetMusicLiveStreams() ([]map[string]interface{}, map[
 			if n, errConv := strconv.Atoi(ch.ID); errConv == nil {
 				streamIDVal = n
 			}
+			icon := normalizeMediaIconURL(ch.Logo)
+			if icon == "" && c.epgEnricher != nil && ch.EPGID != "" {
+				icon = normalizeMediaIconURL(c.epgEnricher.GetChannelIcon(ch.EPGID))
+			}
 			item := map[string]interface{}{
 				"num":                 0,
 				"name":                ch.Name,
 				"stream_type":         "live",
 				"stream_id":           streamIDVal,
-				"stream_icon":         ch.Logo,
+				"stream_icon":         icon,
 				"epg_channel_id":      ch.EPGID,
 				"added":               "0",
 				"category_id":         catID,
@@ -3149,7 +3181,7 @@ func (c *Config) buildInternetMusicLiveStreams() ([]map[string]interface{}, map[
 				OriginalID:    ch.ID,
 				StreamType:    "live",
 				Name:          ch.Name,
-				Icon:          ch.Logo,
+				Icon:          icon,
 				EPGChannelID:  ch.EPGID,
 				CategoryGroup: sec,
 			}

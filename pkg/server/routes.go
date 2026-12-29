@@ -32,6 +32,7 @@ func (c *Config) routes(r *gin.RouterGroup) {
 		ctx.JSON(http.StatusOK, gin.H{"status": "ok"})
 	})
 	r = r.Group(c.CustomEndpoint)
+	r.GET("/logo/:key", c.handleLogoProxy)
 
 	//Xtream service endopoints
 	if c.ProxyConfig.XtreamBaseURL != "" {
