@@ -315,8 +315,8 @@ func NewEPGEnricher(configPath, mappingsPath string) *EPGEnricher {
 		e.RefreshAll(false)
 	}()
 
-	// Periodic refresh every 4 hours
-	go e.runPeriodicRefresher()
+	// Scheduled EPG refreshes are driven by the daily 03:00 maintenance window in server.go
+	// so large XMLTV parses never cause CPU/GC spikes during prime-time viewing.
 	return e
 }
 
@@ -965,6 +965,13 @@ func (e *EPGEnricher) GetChannelIcon(epgID string) string {
 	}
 	e.mu.RLock()
 	defer e.mu.RUnlock()
+	return e.getChannelIconLocked(epgID)
+}
+
+func (e *EPGEnricher) getChannelIconLocked(epgID string) string {
+	if e == nil || strings.TrimSpace(epgID) == "" {
+		return ""
+	}
 	if ch, ok := e.channels[epgID]; ok && ch.Icon != "" {
 		return ch.Icon
 	}
@@ -3259,6 +3266,18 @@ func (e *EPGEnricher) EnrichXMLTV(rawXML []byte, liveChannels []StreamRoutingTar
 				buf.WriteString(`    <display-name>`)
 				writeXMLEscaped(&buf, resolvedEPG)
 				buf.WriteString(`</display-name>` + "\n")
+			}
+			iconURL := strings.TrimSpace(target.Icon)
+			if iconURL == "" {
+				iconURL = e.getChannelIconLocked(resolvedEPG)
+			}
+			if iconURL == "" {
+				iconURL = e.getChannelIconLocked(cid)
+			}
+			if iconURL != "" {
+				buf.WriteString(`    <icon src="`)
+				writeXMLEscaped(&buf, iconURL)
+				buf.WriteString(`" />` + "\n")
 			}
 			buf.WriteString(`  </channel>` + "\n")
 

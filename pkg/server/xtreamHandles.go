@@ -233,6 +233,10 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 				if c.epgEnricher != nil {
 					epgID = c.epgEnricher.ResolveChannelEPGIDForIDs(origID, virtualID, streamName, epgID, epgGroup)
 				}
+				resolvedIcon := normalizeMediaIconURL(streamIcon)
+				if resolvedIcon == "" && c.epgEnricher != nil && epgID != "" {
+					resolvedIcon = normalizeMediaIconURL(c.epgEnricher.GetChannelIcon(epgID))
+				}
 
 				batchTargets[virtualID] = StreamRoutingTarget{
 					ProviderIndex: provIdx,
@@ -240,7 +244,7 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 					OriginalID:    origID,
 					StreamType:    "live",
 					Name:          streamName,
-					Icon:          streamIcon,
+					Icon:          resolvedIcon,
 					EPGChannelID:  epgID,
 					CategoryGroup: epgGroup,
 				}
@@ -252,8 +256,8 @@ func (c *Config) xtreamGenerateM3u(userAgent string, extension string) (*m3u.Pla
 				if streamName != "" {
 					track.Tags = append(track.Tags, m3u.Tag{Name: "tvg-name", Value: streamName})
 				}
-				if streamIcon != "" {
-					track.Tags = append(track.Tags, m3u.Tag{Name: "tvg-logo", Value: streamIcon})
+				if resolvedIcon != "" {
+					track.Tags = append(track.Tags, m3u.Tag{Name: "tvg-logo", Value: resolvedIcon})
 				}
 				track.Tags = append(track.Tags, m3u.Tag{Name: "group-title", Value: groupTitle})
 				track.URI = fmt.Sprintf("%s/%s%s/%s/%s%s", prov.XtreamBaseURL, livePrefix, prov.XtreamUser, prov.XtreamPassword, virtualID, ext)
@@ -945,14 +949,23 @@ func convertTypedStreamsResponse(
 				epgID = c.epgEnricher.ResolveChannelEPGIDForIDs(rawID, virtualID, st.Name, epgID, categoryGroup)
 			}
 
-			out = append(out, xtreamStreamToMap(st, idVal, catStr, epgID))
+			resolvedIcon := normalizeMediaIconURL(st.Icon)
+			if streamType == "live" && resolvedIcon == "" && c.epgEnricher != nil && epgID != "" {
+				resolvedIcon = normalizeMediaIconURL(c.epgEnricher.GetChannelIcon(epgID))
+			}
+			stCopy := st
+			if resolvedIcon != "" {
+				stCopy.Icon = resolvedIcon
+			}
+
+			out = append(out, xtreamStreamToMap(stCopy, idVal, catStr, epgID))
 			batchTargets[virtualID] = StreamRoutingTarget{
 				ProviderIndex: provIdx,
 				VirtualID:     virtualID,
 				OriginalID:    rawID,
 				StreamType:    streamType,
 				Name:          st.Name,
-				Icon:          normalizeMediaIconURL(st.Icon),
+				Icon:          resolvedIcon,
 				EPGChannelID:  epgID,
 				CategoryGroup: categoryGroup,
 			}
@@ -1464,6 +1477,12 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 						}
 
 						itemIcon := extractItemIcon(item)
+						if streamType == "live" && itemIcon == "" && c.epgEnricher != nil && epgID != "" {
+							if fallbackIcon := normalizeMediaIconURL(c.epgEnricher.GetChannelIcon(epgID)); fallbackIcon != "" {
+								itemIcon = fallbackIcon
+								item["stream_icon"] = fallbackIcon
+							}
+						}
 						seriesName := ""
 						if streamType == "series" {
 							seriesName = chanName
@@ -1526,6 +1545,12 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 									item["epg_channel_id"] = epgID
 								}
 								itemIcon := extractItemIcon(item)
+								if streamType == "live" && itemIcon == "" && c.epgEnricher != nil && epgID != "" {
+									if fallbackIcon := normalizeMediaIconURL(c.epgEnricher.GetChannelIcon(epgID)); fallbackIcon != "" {
+										itemIcon = fallbackIcon
+										item["stream_icon"] = fallbackIcon
+									}
+								}
 								seriesName := ""
 								if streamType == "series" {
 									seriesName = chanName
@@ -1654,6 +1679,12 @@ func (c *Config) executePlayerAPI(action string, q url.Values) (interface{}, int
 						}
 
 						itemIcon := extractItemIcon(item)
+						if streamType == "live" && itemIcon == "" && c.epgEnricher != nil && epgID != "" {
+							if fallbackIcon := normalizeMediaIconURL(c.epgEnricher.GetChannelIcon(epgID)); fallbackIcon != "" {
+								itemIcon = fallbackIcon
+								item["stream_icon"] = fallbackIcon
+							}
+						}
 						seriesName := ""
 						if streamType == "series" {
 							seriesName = chanName
@@ -2340,7 +2371,7 @@ func (c *Config) hlsXtreamStream(ctx *gin.Context, oriURL *url.URL) {
 	cleanUpstreamHeaders(req.Header)
 
 	resp, err := c.doRequestWithProxyRetry(client, req)
-	if (err != nil || (resp != nil && resp.StatusCode >= 400)) && !isProxyError(err) {
+	if (err != nil || (resp != nil && isFailoverEligibleStatus(resp.StatusCode))) && !isProxyError(err) {
 		backupURLs := c.GetAllProviderURLs()
 		if c.ProxyConfig != nil && c.ProxyConfig.Provider != nil {
 			for _, prov := range c.ProxyConfig.Provider.GetProviders() {
@@ -2377,7 +2408,7 @@ func (c *Config) hlsXtreamStream(ctx *gin.Context, oriURL *url.URL) {
 					}
 					resp = bResp
 					err = nil
-					c.RotateToURL(bURL)
+					c.TryAutoRotateToURL(bURL)
 					break
 				}
 				if bResp != nil && bResp.Body != nil {

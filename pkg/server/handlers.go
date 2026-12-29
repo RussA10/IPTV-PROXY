@@ -289,7 +289,8 @@ func (c *Config) forwardStreamRequest(ctx *gin.Context, client *http.Client, ori
 			}
 		}
 	}
-	if !isProxyError(err) && len(backupURLs) > 1 {
+	eligibleForFailover := err != nil || (resp != nil && isFailoverEligibleStatus(resp.StatusCode))
+	if eligibleForFailover && !isProxyError(err) && len(backupURLs) > 1 {
 		const maxFailoverAttempts = 3
 		attempts := 0
 		currentHost := req.URL.Host
@@ -316,8 +317,8 @@ func (c *Config) forwardStreamRequest(ctx *gin.Context, client *http.Client, ori
 					resp.Body.Close()
 				}
 				log.Printf("[iptv-proxy] Failover to %s successful!", bURL)
-				if err != nil || (resp != nil && resp.StatusCode >= 500) {
-					c.RotateToURL(bURL)
+				if err != nil || (resp != nil && isFailoverEligibleStatus(resp.StatusCode)) {
+					c.TryAutoRotateToURL(bURL)
 				}
 				return bResp, nil
 			}

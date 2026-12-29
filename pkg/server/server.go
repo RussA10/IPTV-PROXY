@@ -34,6 +34,8 @@ import (
 	"os/signal"
 	"path"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -106,6 +108,10 @@ type Config struct {
 
 	refreshing      map[string]bool
 	refreshingMutex sync.Mutex
+
+	rotateMu       sync.Mutex
+	lastRotatedAt  time.Time
+	failoverEvents map[string][]time.Time
 }
 
 // NewServer initialize a new server configuration
@@ -150,6 +156,7 @@ func NewServer(cfgData *config.ProxyConfig) (*Config, error) {
 	cfg.streamRoutingMap = make(map[string]StreamRoutingTarget)
 	cfg.streamTypedRoutingMap = make(map[string]StreamRoutingTarget)
 	StartTempFileJanitor(context.Background(), 1*time.Hour)
+	cfg.StartDailyMaintenanceScheduler(context.Background(), 3, 0)
 	dataDir := os.Getenv("DATA_DIR")
 	if dataDir == "" {
 		if fi, err := os.Stat("/data"); err == nil && fi.IsDir() {
@@ -740,6 +747,63 @@ func (c *Config) GetAllProviderURLs() []string {
 	return nil
 }
 
+// isFailoverEligibleStatus returns true only for server-side outages or rate limiting,
+// avoiding unnecessary provider failover/rotation on 400/401/403/404 channel or auth errors.
+func isFailoverEligibleStatus(statusCode int) bool {
+	return statusCode >= 500 || statusCode == http.StatusTooManyRequests
+}
+
+const (
+	autoRotateFailureThreshold = 3
+	autoRotateFailureWindow    = 30 * time.Second
+	autoRotateCooldown         = 2 * time.Minute
+)
+
+// TryAutoRotateToURL records a successful stream failover and promotes newURL globally only after
+// repeated failures within a short window and outside the rotation cooldown. It clears only chunkCache
+// so healthy metadata/EPG caches stay warm for all connected viewers.
+func (c *Config) TryAutoRotateToURL(newURL string) bool {
+	newClean := strings.TrimRight(strings.TrimSpace(newURL), "/")
+	if newClean == "" {
+		return false
+	}
+
+	now := time.Now()
+	c.rotateMu.Lock()
+	if c.XtreamBaseURL == newClean {
+		c.rotateMu.Unlock()
+		return false
+	}
+	if !c.lastRotatedAt.IsZero() && now.Sub(c.lastRotatedAt) < autoRotateCooldown {
+		c.rotateMu.Unlock()
+		log.Printf("[iptv-proxy] Skipping global auto-rotation to %q (cooldown active, %v remaining)", newClean, (autoRotateCooldown - now.Sub(c.lastRotatedAt)).Truncate(time.Second))
+		return false
+	}
+	if c.failoverEvents == nil {
+		c.failoverEvents = make(map[string][]time.Time)
+	}
+	cutoff := now.Add(-autoRotateFailureWindow)
+	recent := c.failoverEvents[newClean][:0]
+	for _, ts := range c.failoverEvents[newClean] {
+		if ts.After(cutoff) {
+			recent = append(recent, ts)
+		}
+	}
+	recent = append(recent, now)
+	c.failoverEvents[newClean] = recent
+	if len(recent) < autoRotateFailureThreshold {
+		c.rotateMu.Unlock()
+		log.Printf("[iptv-proxy] Stream failover succeeded via %q (%d/%d failures in %v before global rotation)", newClean, len(recent), autoRotateFailureThreshold, autoRotateFailureWindow)
+		return false
+	}
+	c.lastRotatedAt = now
+	delete(c.failoverEvents, newClean)
+	c.rotateMu.Unlock()
+
+	c.rotateProviderToURLInternal("", newClean, false)
+	return true
+}
+
 // RotateToURL switches the active provider URL to newURL, updates referer, baseStreamURL, and flushes caches.
 func (c *Config) RotateToURL(newURL string) {
 	c.RotateProviderToURL("", newURL)
@@ -747,12 +811,17 @@ func (c *Config) RotateToURL(newURL string) {
 
 // RotateProviderToURL switches the active server URL for a specific provider (or global primary), updates referer, baseStreamURL, and flushes caches.
 func (c *Config) RotateProviderToURL(providerID string, newURL string) {
+	c.rotateProviderToURLInternal(providerID, newURL, true)
+}
+
+func (c *Config) rotateProviderToURLInternal(providerID string, newURL string, flushAllCaches bool) {
 	newClean := strings.TrimRight(strings.TrimSpace(newURL), "/")
 	if newClean == "" {
 		return
 	}
 
-	log.Printf("[iptv-proxy] Switching provider %q base URL from %q to %q", providerID, c.XtreamBaseURL, newClean)
+	c.rotateMu.Lock()
+	oldURL := c.XtreamBaseURL
 	c.XtreamBaseURL = newClean
 	c.Referer = newClean
 	c.ProxyConfig.XtreamBaseURL = newClean
@@ -761,6 +830,10 @@ func (c *Config) RotateProviderToURL(providerID string, newURL string) {
 	if u, err := url.Parse(newClean); err == nil {
 		c.baseStreamURL = u
 	}
+	c.lastRotatedAt = time.Now()
+	c.rotateMu.Unlock()
+
+	log.Printf("[iptv-proxy] Switching provider %q base URL from %q to %q (flushAllCaches=%t)", providerID, oldURL, newClean, flushAllCaches)
 
 	if c.ProxyConfig.Provider != nil {
 		if err := c.ProxyConfig.Provider.SetActiveURLForProvider(providerID, newClean); err != nil {
@@ -769,11 +842,13 @@ func (c *Config) RotateProviderToURL(providerID string, newURL string) {
 		c.ProxyConfig.BackupURLs = c.ProxyConfig.Provider.GetData().BackupURLs
 	}
 
-	if c.metadataCache != nil {
-		c.metadataCache.Clear()
-	}
-	if c.xmltvCache != nil {
-		c.xmltvCache.Clear()
+	if flushAllCaches {
+		if c.metadataCache != nil {
+			c.metadataCache.Clear()
+		}
+		if c.xmltvCache != nil {
+			c.xmltvCache.Clear()
+		}
 	}
 	if c.chunkCache != nil {
 		c.chunkCache.Clear()
@@ -1059,6 +1134,49 @@ func (c *Config) LookupStreamMetadataByType(streamType, rawID string) (StreamRou
 		}
 	}
 	return StreamRoutingTarget{}, false
+}
+
+// StartDailyMaintenanceScheduler runs a daily maintenance window at the given local hour/minute
+// (e.g. 03:00). If no viewers are currently connected, it refreshes stale EPG sources, clears
+// temporary response/chunk caches, and returns unused memory to the OS.
+func (c *Config) StartDailyMaintenanceScheduler(ctx context.Context, hour, minute int) {
+	if c == nil {
+		return
+	}
+	go func() {
+		for {
+			now := time.Now()
+			next := time.Date(now.Year(), now.Month(), now.Day(), hour, minute, 0, 0, now.Location())
+			if !next.After(now) {
+				next = next.Add(24 * time.Hour)
+			}
+			timer := time.NewTimer(time.Until(next))
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+
+			// Only run maintenance when no active viewers are watching streams.
+			if c.streamHub != nil && c.streamHub.HasActiveViewers() {
+				log.Printf("[iptv-proxy] Daily maintenance (%02d:%02d) skipped: active stream viewers detected", hour, minute)
+				continue
+			}
+
+			log.Printf("[iptv-proxy] Daily maintenance (%02d:%02d) starting: 0 active viewers", hour, minute)
+			if c.epgEnricher != nil {
+				c.epgEnricher.RefreshAll(false)
+			}
+			c.InvalidateEPGCaches()
+			if c.chunkCache != nil {
+				c.chunkCache.Clear()
+			}
+			runtime.GC()
+			debug.FreeOSMemory()
+			log.Printf("[iptv-proxy] Daily maintenance (%02d:%02d) completed", hour, minute)
+		}
+	}()
 }
 
 // InvalidateEPGCaches clears all cached XMLTV, Xtream metadata, and M3U responses

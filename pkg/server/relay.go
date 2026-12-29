@@ -22,9 +22,9 @@ const (
 	tsSyncByte      = 0x47
 	packetsPerChunk = 70
 	chunkSize       = tsPacket * packetsPerChunk // 13,160 bytes (exact 188-byte TS multiple)
-	subscriberBuf   = 128                        // ~1.68 MB buffer per client
+	subscriberBuf   = 256                        // ~3.37 MB buffer per client
 
-	stallTimeout = 8 * time.Second
+	stallTimeout = 12 * time.Second
 	healthyAfter = 10 * time.Second
 )
 
@@ -61,10 +61,12 @@ func (c *RefChunk) Release() {
 }
 
 type relaySubscriber struct {
-	ip        string
-	ch        chan *RefChunk
-	done      chan struct{}
-	closeOnce sync.Once
+	ip          string
+	ch          chan *RefChunk
+	done        chan struct{}
+	closeOnce   sync.Once
+	dropped     int64
+	lastDropLog atomic.Int64
 }
 
 func (s *relaySubscriber) close() {
@@ -81,6 +83,7 @@ type ActiveStreamInfo struct {
 	StartedAt     time.Time `json:"started_at"`
 	Duration      string    `json:"duration"`
 	Reconnections int       `json:"reconnections"`
+	DroppedChunks int64     `json:"dropped_chunks"`
 	ClientIPs     []string  `json:"client_ips"`
 }
 
@@ -415,6 +418,27 @@ func (h *StreamHub) TryAttachDirectTap(ctx *gin.Context, candidateKeys ...string
 	return true
 }
 
+// HasActiveViewers returns true if there is at least one active multiplexed relay or direct stream tap.
+func (h *StreamHub) HasActiveViewers() bool {
+	if h == nil {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.directTaps) > 0 {
+		return true
+	}
+	for _, r := range h.relays {
+		r.mu.Lock()
+		has := r.active && len(r.subscribers) > 0
+		r.mu.Unlock()
+		if has {
+			return true
+		}
+	}
+	return false
+}
+
 // GetActiveStreamsInfo returns a summary of all channels currently being watched.
 func (h *StreamHub) GetActiveStreamsInfo() []ActiveStreamInfo {
 	h.mu.Lock()
@@ -428,8 +452,10 @@ func (h *StreamHub) GetActiveStreamsInfo() []ActiveStreamInfo {
 	for key, r := range snapshot {
 		r.mu.Lock()
 		ips := make([]string, 0, len(r.subscribers))
+		var totalDropped int64
 		for sub := range r.subscribers {
 			ips = append(ips, sub.ip)
+			totalDropped += atomic.LoadInt64(&sub.dropped)
 		}
 		durationStr := time.Since(r.startedAt).Truncate(time.Second).String()
 		info := ActiveStreamInfo{
@@ -439,6 +465,7 @@ func (h *StreamHub) GetActiveStreamsInfo() []ActiveStreamInfo {
 			StartedAt:     r.startedAt,
 			Duration:      durationStr,
 			Reconnections: r.reconnections,
+			DroppedChunks: totalDropped,
 			ClientIPs:     ips,
 		}
 		r.mu.Unlock()
@@ -663,6 +690,12 @@ func (r *streamRelay) broadcast(chunk *RefChunk) bool {
 		default:
 			// Client buffer backed up (slow client network) -> drop chunk for this client only to avoid stalling hub
 			chunk.Release()
+			totalDropped := atomic.AddInt64(&sub.dropped, 1)
+			nowUnix := time.Now().Unix()
+			prevLog := sub.lastDropLog.Load()
+			if nowUnix-prevLog >= 30 && sub.lastDropLog.CompareAndSwap(prevLog, nowUnix) {
+				log.Printf("[iptv-proxy] Slow client %s on %s: dropped chunk(s) due to full buffer (total dropped=%d)", sub.ip, r.streamKey, totalDropped)
+			}
 		}
 	}
 	return len(r.subscribers) > 0
